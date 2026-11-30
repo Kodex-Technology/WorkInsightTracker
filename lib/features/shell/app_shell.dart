@@ -158,6 +158,7 @@ class AppShell extends ConsumerWidget {
                                       backgroundImage: NetworkImage(
                                         auth.user!.profileImage!,
                                       ),
+                                      onBackgroundImageError: (_, _) {},
                                     )
                                   : CircleAvatar(
                                       radius: 14,
@@ -205,6 +206,7 @@ class AppShell extends ConsumerWidget {
                                 backgroundImage: NetworkImage(
                                   auth.user!.profileImage!,
                                 ),
+                                onBackgroundImageError: (_, _) {},
                               )
                             else
                               CircleAvatar(

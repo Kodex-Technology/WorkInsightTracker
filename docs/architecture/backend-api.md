@@ -155,11 +155,11 @@ Returns same shape for dashboard/calendar rebuild on another device.
 → { "uploadUrl": "https://…signed…", "id": "shot_…" }
 ```
 
-Screenshot uploads use the authenticated Laravel endpoint `POST /api/tracker/screenshots/s3` as multipart form data. Laravel writes to private S3 at `tracker-screenshots/YYYY-MM-DD/{user_id}/{uuid}.png` with server-side AES-256 encryption and stores the object key in `tracker_screenshots`. The desktop never receives S3 credentials or a signing service URL.
+The desktop validation flow uses the local Node signing service: `POST /api/v1/screenshots/meta` returns a short-lived S3 PUT URL for `users/{user_id}/YYYY-MM-DD/{uuid}.png`, then the desktop uploads PNG bytes directly to private S3. `GET /api/v1/screenshots/url` returns a 10-minute signed GET URL. AWS credentials remain on the Node service. This flow does not call the PHP screenshot endpoints.
 
 ### `GET /v1/screenshots/url`
 
-The Node signing service is not used by the desktop screenshot flow. Laravel `GET /api/tracker/screenshots` returns each authenticated user's row with a 10-minute signed S3 `url`; S3 decrypts server-side encrypted objects when serving that URL.
+The local Node signing service creates the signed GET URL returned to the desktop after a successful upload. The legacy Laravel screenshot listing endpoint remains available to existing backend clients but is not used by the current desktop upload flow.
 
 ## Policies
 
@@ -170,9 +170,8 @@ The Node signing service is not used by the desktop screenshot flow. Laravel `GE
 ### Desktop tracker events (implemented)
 
 - `POST /api/tracker/attendance` requires `auth:api` and records the authenticated user's check-in at Start and check-out at Stop.
-- `POST /api/tracker/screenshots/s3` requires `auth:api`, accepts a PNG plus screenshot/session/display/time metadata, derives date and user folder names from trusted server data, uploads to private S3 with AES-256 server-side encryption, and stores its object key in `tracker_screenshots`.
-- `GET /api/tracker/screenshots` returns only the authenticated user's rows and adds 10-minute signed S3 GET URLs. The desktop uses only `API_BASE_URL`; S3 credentials and signing remain on Laravel.
-- Automatic interval captures and manual test captures use this API. New screenshots keep local metadata for tracking/productivity but their image bytes are not persisted on desktop. Previously queued locally encrypted captures can still retry through the same backend upload API.
+- `POST /api/tracker/screenshots/s3` and `GET /api/tracker/screenshots` remain legacy Laravel routes; the current desktop capture flow does not call them.
+- Automatic interval captures and manual test captures request URLs from the Node signing service, PUT PNG bytes directly to S3, and print the signed GET URL. New screenshots keep local metadata for tracking/productivity but their image bytes are not persisted on desktop.
 
 Attendance interval sync uses `POST /api/tracker/attendance` with the ScreenIO-compatible `{ id, employmentId, from, to, note, projectId }` shape at Start, each organization-configured interval, and Stop. `from` and `to` are Unix seconds; Laravel interprets them in `Asia/Karachi`, excludes Normal or removed accounts, applies shift selection, and updates check-in/check-out on the matching tracker attendance row. Start sends `to == from`; later requests update the same UUID with the current `to`.
 

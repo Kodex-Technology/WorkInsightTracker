@@ -25,7 +25,7 @@ Any new default must be added here **before** implementation.
 | Window titles | **Not stored** in the current vertical slice (process name only) |
 | Clipboard / passwords | **Never** collected |
 | Application tracking | Foreground app + permitted window metadata |
-| Storage | Screenshot image bytes are uploaded through the authenticated backend API to private S3 storage using S3 server-side AES-256 encryption; object keys are `tracker-screenshots/YYYY-MM-DD/{user_id}/{uuid}.png`. The desktop stores screenshot metadata locally only for tracking/productivity; image files are not retained locally for new captures. |
+| Storage | Each interval capture makes one signing request that returns short-lived PUT and GET URLs, followed by one direct S3 PUT. Keys are `users/{stable_public_user_id}/YYYY-MM-DD/{uuid}.png`; the signer maps verified identities to stable readable IDs such as `user1`. Screenshots are associated with both user ID and local session ID in Drift. Store the latest signed URL for display and refresh it only when expired. Do not retry older captures automatically on startup. Image files are not retained locally for new captures. |
 | Background | Continue while minimized to tray |
 | Stop/pause | User-controlled only (plus explicit recovery flows) |
 | Privacy | Disclosure, permissions, sensitive-app exclusions |

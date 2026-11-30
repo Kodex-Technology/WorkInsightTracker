@@ -9,6 +9,7 @@ import {
 } from './roles.js';
 import { requireAuth, requireAdmin } from './auth_middleware.js';
 import { generateScreenshotDownloadUrl, generateScreenshotPresignedUrl } from './s3.js';
+import { getScreenshotPublicUserId } from './screenshot_user_ids.js';
 
 export function buildRouter() {
   const router = Router();
@@ -253,18 +254,19 @@ export function buildRouter() {
       }
       const token = match[1];
 
-      let backendUserId = null;
+      let authUid = null;
       try {
         const decoded = await getAuth().verifyIdToken(token, true);
-        backendUserId = decoded.uid;
+        authUid = decoded.uid;
       } catch (_) {
         const headerUserId = req.headers['x-backend-user-id'] || req.body.backendUserId;
         if (headerUserId && typeof headerUserId === 'string' && headerUserId.trim().length > 0) {
-          backendUserId = headerUserId.trim();
+          authUid = headerUserId.trim();
         } else {
           return res.status(401).json({ error: 'Invalid or unverified token / missing user identification' });
         }
       }
+      const backendUserId = await getScreenshotPublicUserId(authUid);
 
       const { screenshotId, takenAt, takenDay } = req.body || {};
       if (!screenshotId || typeof screenshotId !== 'string') {
@@ -292,11 +294,16 @@ export function buildRouter() {
         expiresIn: Number(req.body.expiresIn) || 300,
         contentType,
       });
+      const downloadUrl = await generateScreenshotDownloadUrl({
+        objectKey: result.objectKey,
+        expiresIn: 600,
+      });
 
       res.json({
         screenshotId,
         objectKey: result.objectKey,
         uploadUrl: result.uploadUrl,
+        downloadUrl,
         expiresIn: result.expiresIn,
         requiredHeaders: result.requiredHeaders,
       });
@@ -318,14 +325,22 @@ export function buildRouter() {
       const authHeader = req.headers.authorization || '';
       const match = authHeader.match(/^Bearer\s+(.+)$/i);
       if (!match) return res.status(401).json({ error: 'Missing Bearer token' });
-      let backendUserId;
+      let authUid;
       try {
-        backendUserId = (await getAuth().verifyIdToken(match[1], true)).uid;
+        authUid = (await getAuth().verifyIdToken(match[1], true)).uid;
       } catch (_) {
-        backendUserId = req.headers['x-backend-user-id'] || req.query.backendUserId;
+        authUid = req.headers['x-backend-user-id'] || req.query.backendUserId;
       }
+      if (typeof authUid !== 'string' || !authUid.trim()) {
+        return res.status(401).json({ error: 'Invalid or missing user identity' });
+      }
+      const backendUserId = await getScreenshotPublicUserId(authUid);
       const objectKey = req.query.objectKey;
-      if (!backendUserId || typeof objectKey !== 'string' || !objectKey.startsWith(`users/${backendUserId}/`)) {
+      const isOwnedKey = typeof objectKey === 'string' && (
+        objectKey.startsWith(`users/${backendUserId}/`) ||
+        objectKey.startsWith(`users/${authUid}/`)
+      );
+      if (!backendUserId || !isOwnedKey) {
         return res.status(403).json({ error: 'Screenshot does not belong to this user' });
       }
       const url = await generateScreenshotDownloadUrl({ objectKey, expiresIn: 600 });

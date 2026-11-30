@@ -11,11 +11,7 @@ import 'package:uuid/uuid.dart';
 import 'package:witrack/data/database/app_database.dart';
 
 class ScreenshotFilter {
-  const ScreenshotFilter({
-    this.day,
-    this.projectId,
-    this.taskId,
-  });
+  const ScreenshotFilter({this.day, this.projectId, this.taskId});
 
   /// Local calendar day `yyyy-MM-dd`. Null = all days.
   final String? day;
@@ -40,7 +36,7 @@ class ScreenshotFilter {
 
 class ScreenshotStore {
   ScreenshotStore(this._db, {FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage();
 
   final AppDatabase _db;
   final FlutterSecureStorage _storage;
@@ -137,6 +133,7 @@ class ScreenshotStore {
 
   /// Persist encrypted capture with filterable dimensions for local UI + future sync.
   Future<Screenshot> persistCapture({
+    String? userId,
     required String sessionId,
     String? projectId,
     String? taskId,
@@ -155,10 +152,18 @@ class ScreenshotStore {
       final key = await _aesKey();
       final iv = enc.IV.fromSecureRandom(16);
       const mode = 'cbc';
-      final encrypted = _encrypter(key, mode: mode).encryptBytes(pngBytes, iv: iv);
+      final encrypted = _encrypter(
+        key,
+        mode: mode,
+      ).encryptBytes(pngBytes, iv: iv);
       final dir = await _dir();
       final file = File(p.join(dir.path, '$id.bin'));
-      final payload = jsonEncode({'v': 2, 'mode': mode, 'iv': iv.base64, 'data': encrypted.base64});
+      final payload = jsonEncode({
+        'v': 2,
+        'mode': mode,
+        'iv': iv.base64,
+        'data': encrypted.base64,
+      });
       await file.writeAsString(payload, flush: true);
       filePath = file.path;
     }
@@ -166,7 +171,9 @@ class ScreenshotStore {
     final at = (takenAt ?? DateTime.now()).toUtc();
     final localDay = dayKey(at.toLocal());
 
-    return _db.into(_db.screenshots).insertReturning(
+    return _db
+        .into(_db.screenshots)
+        .insertReturning(
           ScreenshotsCompanion.insert(
             id: id,
             sessionId: sessionId,
@@ -180,9 +187,10 @@ class ScreenshotStore {
             height: height,
             byteSize: Value(pngBytes.length),
             isTestCapture: Value(isTestCapture),
-            metadataJson: Value(
-              metadata == null || metadata.isEmpty ? null : jsonEncode(metadata),
-            ),
+            metadataJson: Value(jsonEncode({
+              ...?metadata,
+              if (userId != null) 'userId': userId,
+            })),
           ),
         );
   }
@@ -203,11 +211,7 @@ class ScreenshotStore {
       final data = enc.Encrypted.fromBase64(dataB64);
       final declared = payload['mode'] as String?;
 
-      final modes = <String>[
-        ?declared,
-        'sic',
-        'cbc',
-      ];
+      final modes = <String>[?declared, 'sic', 'cbc'];
       final tried = <String>{};
       for (final mode in modes) {
         if (!tried.add(mode)) continue;
@@ -261,13 +265,15 @@ class ScreenshotStore {
     return query.watch();
   }
 
-  Future<List<String>> distinctTakenDays({int limit = 60}) async {
-    final rows = await (_db.select(_db.screenshots)
-          ..orderBy([(t) => OrderingTerm.desc(t.takenAt)])
-          ..limit(500))
-        .get();
+  Future<List<String>> distinctTakenDays({String? userId, int limit = 60}) async {
+    final rows =
+        await (_db.select(_db.screenshots)
+              ..orderBy([(t) => OrderingTerm.desc(t.takenAt)])
+              ..limit(500))
+            .get();
     final days = <String>{};
     for (final row in rows) {
+      if (userId != null && _userId(row) != userId) continue;
       final day = row.takenDay ?? dayKey(row.takenAt.toLocal());
       days.add(day);
       if (days.length >= limit) break;
@@ -277,9 +283,9 @@ class ScreenshotStore {
   }
 
   Future<void> deleteScreenshot(String id) async {
-    final row = await (_db.select(_db.screenshots)
-          ..where((t) => t.id.equals(id)))
-        .getSingleOrNull();
+    final row = await (_db.select(
+      _db.screenshots,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
     if (row != null) {
       final file = File(row.filePath);
       if (await file.exists()) {
@@ -293,23 +299,54 @@ class ScreenshotStore {
     required String id,
     required String status,
     String? s3ObjectKey,
+    String? s3Url,
     DateTime? uploadedAt,
   }) async {
+    Value<String?> metadataValue = const Value.absent();
+    if (s3Url != null) {
+      final row = await (_db.select(
+        _db.screenshots,
+      )..where((t) => t.id.equals(id))).getSingleOrNull();
+      final metadata = <String, Object?>{};
+      try {
+        final decoded = jsonDecode(row?.metadataJson ?? '');
+        if (decoded is Map) metadata.addAll(Map<String, Object?>.from(decoded));
+      } catch (_) {}
+      metadata['s3Url'] = s3Url;
+      metadataValue = Value(jsonEncode(metadata));
+    }
     await (_db.update(_db.screenshots)..where((t) => t.id.equals(id))).write(
       ScreenshotsCompanion(
         uploadStatus: Value(status),
-        s3ObjectKey: s3ObjectKey != null ? Value(s3ObjectKey) : const Value.absent(),
-        uploadedAt: uploadedAt != null ? Value(uploadedAt) : const Value.absent(),
+        s3ObjectKey: s3ObjectKey != null
+            ? Value(s3ObjectKey)
+            : const Value.absent(),
+        metadataJson: metadataValue,
+        uploadedAt: uploadedAt != null
+            ? Value(uploadedAt)
+            : const Value.absent(),
       ),
     );
   }
 
+  String? _userId(Screenshot row) {
+    try {
+      final decoded = jsonDecode(row.metadataJson ?? '');
+      return decoded is Map ? decoded['userId']?.toString() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<List<Screenshot>> getPendingUploads() async {
     return (_db.select(_db.screenshots)
-          ..where((t) =>
-              (t.uploadStatus.isNull() |
-                  t.uploadStatus.equals('pending') |
-                  t.uploadStatus.equals('failed')))
+          ..where(
+            (t) =>
+                (t.uploadStatus.isNull() |
+                    t.uploadStatus.equals('pending') |
+                    t.uploadStatus.equals('failed')) &
+                t.filePath.isNotValue(''),
+          )
           ..orderBy([(t) => OrderingTerm.desc(t.takenAt)])
           ..limit(100))
         .get();

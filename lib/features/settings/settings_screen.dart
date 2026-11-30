@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/core/theme/theme_mode_provider.dart';
 import 'package:witrack/core/ui/sidebar_state.dart';
@@ -122,21 +121,25 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
     setState(() => _saving = true);
     try {
       final user = ref.read(authControllerProvider).user;
-      if (user?.token?.isNotEmpty != true) {
+      if (AppEnv.enableRemotePolicySync && user?.token?.isNotEmpty != true) {
         throw StateError(
           'Sign in through the organization portal to save preferences to the server.',
         );
       }
-      await ref
-          .read(settingsRepositoryProvider)
-          .saveRemote(_draft, token: user!.token!);
+      if (AppEnv.enableRemotePolicySync) {
+        await ref
+            .read(settingsRepositoryProvider)
+            .saveRemote(_draft, token: user!.token!);
+      }
       await ref.read(settingsRepositoryProvider).save(_draft);
       ref.invalidate(settingsProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'Tracking preferences saved to the server and this device',
+              AppEnv.enableRemotePolicySync
+                  ? 'Tracking preferences saved to the server and this device'
+                  : 'Tracking preferences saved on this device',
             ),
           ),
         );

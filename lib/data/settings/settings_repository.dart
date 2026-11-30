@@ -63,6 +63,7 @@ class SettingsRepository {
     TrackingSettings settings, {
     required String token,
   }) async {
+    if (!AppEnv.enableRemotePolicySync) return;
     final response = await http.put(
       _settingsUri,
       headers: {
@@ -81,7 +82,9 @@ class SettingsRepository {
       }),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Server rejected preferences (HTTP ${response.statusCode}): ${response.body}');
+      throw Exception(
+        'Server rejected preferences (HTTP ${response.statusCode}): ${response.body}',
+      );
     }
   }
 
@@ -90,13 +93,16 @@ class SettingsRepository {
   }
 
   Future<TrackingSettings?> loadRemote({required String token}) async {
+    if (!AppEnv.enableRemotePolicySync) return null;
     final response = await http.get(
       _settingsUri,
       headers: {'Accept': 'application/json', 'Authorization': 'Bearer $token'},
     );
     if (response.statusCode == 404) return null;
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Could not load server preferences (HTTP ${response.statusCode}).');
+      throw Exception(
+        'Could not load server preferences (HTTP ${response.statusCode}).',
+      );
     }
     final decoded = jsonDecode(response.body);
     if (decoded is! Map || decoded['data'] is! Map) return null;
@@ -112,7 +118,9 @@ class SettingsRepository {
       }
       return fallback;
     }
-    int integer(String key, int fallback) => int.tryParse('${data[key]}') ?? fallback;
+
+    int integer(String key, int fallback) =>
+        int.tryParse('${data[key]}') ?? fallback;
     return TrackingSettings(
       screenshotEnabled: boolean('screenshot_enabled', true),
       screenshotIntervalMinutes: integer('screenshot_interval_minutes', 10),
@@ -144,7 +152,9 @@ class SettingsRepository {
 
   Future<void> save(TrackingSettings settings) async {
     Future<void> put(String key, String value) async {
-      await _db.into(_db.appSettings).insertOnConflictUpdate(
+      await _db
+          .into(_db.appSettings)
+          .insertOnConflictUpdate(
             AppSettingsCompanion.insert(key: key, value: value),
           );
     }
@@ -154,10 +164,7 @@ class SettingsRepository {
       'screenshotIntervalMinutes',
       settings.screenshotIntervalMinutes.toString(),
     );
-    await put(
-      'idleThresholdMinutes',
-      settings.idleThresholdMinutes.toString(),
-    );
+    await put('idleThresholdMinutes', settings.idleThresholdMinutes.toString());
     await put('autoPauseOnIdle', settings.autoPauseOnIdle.toString());
     await put(
       'excludeIdleFromActive',

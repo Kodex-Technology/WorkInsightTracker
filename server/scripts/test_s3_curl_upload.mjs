@@ -44,7 +44,7 @@ async function main() {
   const key = 'test-uploads/test.txt';
   const url = `https://s3.${region}.amazonaws.com/${bucket}/${key}`;
   const credentials = `${process.env.AWS_ACCESS_KEY_ID}:${process.env.AWS_SECRET_ACCESS_KEY}`;
-  console.log(`Using AWS region ${region}, bucket ${bucket}, key ${key}.`,credentials);
+  console.log(`Using AWS region ${region}, bucket ${bucket}, key ${key}.`);
   const configLines = [
     `aws-sigv4 = ${curlConfigValue(`aws:amz:${region}:s3`)}`,
     `user = ${curlConfigValue(credentials)}`,

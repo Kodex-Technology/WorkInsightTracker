@@ -15,10 +15,13 @@
 
 ## Storage
 
-- Upload capture bytes through the authenticated Laravel API to private S3.
-- S3 object key: `tracker-screenshots/YYYY-MM-DD/{user_id}/{uuid}.png`.
-- Laravel requests S3 server-side AES-256 encryption; short-lived signed read URLs come from the listing API.
-- Desktop keeps screenshot metadata for tracking/productivity, not new image files.
+- Request short-lived S3 PUT and GET URLs together from the local Node signing service, then upload PNG bytes directly to private S3; do not call the Laravel upload API.
+- S3 object key: `users/{user_id}/YYYY-MM-DD/{uuid}.png`.
+- S3 server-side AES-256 encryption is requested by the signer. Persist the signed GET URL for the gallery; refresh it only when it expires.
+- AWS credentials stay in the Node service and never ship in the desktop app.
+- Each screenshot row is associated with its signed-in user and local session, and stores its S3 object key and latest signed URL in Drift metadata. The gallery reads these rows instead of polling/listing a separate remote endpoint.
+- Uploads happen only after interval/manual capture. Failed uploads are not retried automatically at startup.
+- New screenshot image files are not retained locally.
 
 ## Performance
 

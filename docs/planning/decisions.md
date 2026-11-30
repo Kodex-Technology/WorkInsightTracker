@@ -78,3 +78,9 @@
 **Why:** Increases flexibility for unstructured work while maintaining full project/task attribution when projects/tasks are used.
 **Date:** 2026-11-13
 
+## ADR-014 — Local Node signer for screenshot uploads
+
+**Decision:** For the current Windows validation flow, each screenshot capture makes one request to the local Node signer for short-lived PUT and GET URLs, then uploads PNG bytes directly to private S3. Verified identities map to stable sequential public IDs (`user1`, `user2`, …); new keys use `users/{public_user_id}/{yyyy-MM-dd}/{uuid}.png`. The signer retains legacy UID-key access for existing captures. AWS credentials remain on the Node service. The desktop stores user ID, local session ID, object key, and latest signed URL with screenshot metadata. URLs are refreshed on demand after expiry. Older failed captures are not re-uploaded automatically on app startup. Screenshot upload does not call the Laravel API. Attendance sync remains disabled by its existing development setting.
+**Why:** Validate real screenshot capture and S3 storage while the PHP upload endpoint is unavailable. The local flow is for development validation; production signing authentication and deployment remain a separate decision.
+**Date:** 2026-11-30
+

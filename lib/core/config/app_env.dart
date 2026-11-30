@@ -90,10 +90,52 @@ abstract final class AppEnv {
     ),
   );
 
+  static String get s3SigningApiBaseUrl => _value(
+    'S3_SIGNING_API_BASE_URL',
+    const String.fromEnvironment(
+      'S3_SIGNING_API_BASE_URL',
+      defaultValue: 'http://127.0.0.1:8787/api/',
+    ),
+  );
+
+  static bool get enableAttendanceIntegration =>
+      _value(
+        'ENABLE_ATTENDANCE_INTEGRATION',
+        const String.fromEnvironment(
+          'ENABLE_ATTENDANCE_INTEGRATION',
+          defaultValue: 'false',
+        ),
+      ).toLowerCase() ==
+      'true';
+
+  static bool get enableRemoteTrackingSync =>
+      _value(
+        'ENABLE_REMOTE_TRACKING_SYNC',
+        const String.fromEnvironment(
+          'ENABLE_REMOTE_TRACKING_SYNC',
+          defaultValue: 'false',
+        ),
+      ).toLowerCase() ==
+      'true';
+
+  static bool get enableRemotePolicySync =>
+      _value(
+        'ENABLE_REMOTE_POLICY_SYNC',
+        const String.fromEnvironment(
+          'ENABLE_REMOTE_POLICY_SYNC',
+          defaultValue: 'false',
+        ),
+      ).toLowerCase() ==
+      'true';
+
   /// Resolves an API endpoint against the configured server base, appending
   /// `/api/` exactly once when the configured URL is only an origin.
   static Uri apiUri(String endpoint) {
     return _uriFromBase(apiBaseUrl, endpoint);
+  }
+
+  static Uri s3SigningApiUri(String endpoint) {
+    return _uriFromBase(s3SigningApiBaseUrl, endpoint);
   }
 
   static Uri _uriFromBase(String baseUrl, String endpoint) {

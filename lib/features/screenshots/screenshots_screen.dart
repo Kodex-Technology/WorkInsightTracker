@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,25 +61,18 @@ class ScreenshotFilterNotifier extends Notifier<ScreenshotFilter> {
 
 final screenshotsProvider = StreamProvider<List<Screenshot>>((ref) {
   final filter = ref.watch(screenshotFilterProvider);
-  return ref.watch(screenshotStoreProvider).watchFiltered(filter);
+  final userId = ref.watch(authControllerProvider).user?.id;
+  if (userId == null) return Stream.value(const <Screenshot>[]);
+  return ref
+      .watch(screenshotStoreProvider)
+      .watchFiltered(filter)
+      .map((rows) => rows.where((row) => _metadataValue(row, 'userId') == userId).toList());
 });
 
-final remoteScreenshotsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
-  final user = ref.watch(authControllerProvider).user;
-  if (user == null || user.token?.isNotEmpty != true) return const [];
-  return ref.watch(trackerApiControllerProvider).listS3Screenshots(
-        user: user,
-      );
-});
-
-final screenshotDaysProvider = FutureProvider<List<String>>((ref) {
-  return ref.watch(remoteScreenshotsProvider.future).then((rows) => rows
-      .map((row) => DateTime.tryParse(row['taken_at']?.toString() ?? '')?.toLocal())
-      .whereType<DateTime>()
-      .map(ScreenshotStore.dayKey)
-      .toSet()
-      .toList()
-    ..sort((a, b) => b.compareTo(a)));
+final screenshotDaysProvider = FutureProvider<List<String>>((ref) async {
+  final userId = ref.watch(authControllerProvider).user?.id;
+  if (userId == null) return const [];
+  return ref.watch(screenshotStoreProvider).distinctTakenDays(userId: userId);
 });
 
 final screenshotProjectsProvider = StreamProvider<List<Project>>((ref) async* {
@@ -100,6 +94,29 @@ final screenshotTasksProvider =
   return ref.watch(projectRepositoryProvider).watchTasks(projectId);
 });
 
+final remoteScreenshotBytesProvider =
+    FutureProvider.family<Uint8List?, Screenshot>((ref, row) async {
+  final user = ref.read(authControllerProvider).user;
+  if (user == null || row.s3ObjectKey == null) return null;
+  var url = _metadataValue(row, 's3Url');
+  if (url == null || row.uploadedAt == null ||
+      DateTime.now().toUtc().difference(row.uploadedAt!.toUtc()) >
+          const Duration(minutes: 9)) {
+    url = await ref.read(trackerApiControllerProvider).getScreenshotUrl(
+          user: user,
+          objectKey: row.s3ObjectKey!,
+        );
+    await ref.read(screenshotStoreProvider).updateUploadStatus(
+          id: row.id,
+          status: 'uploaded',
+          s3ObjectKey: row.s3ObjectKey,
+          s3Url: url,
+          uploadedAt: DateTime.now().toUtc(),
+        );
+  }
+  return ref.read(trackerApiControllerProvider).fetchScreenshotBytes(url);
+});
+
 final screenshotBytesProvider =
     FutureProvider.family<Uint8List?, String>((ref, screenshotId) async {
   final rows = await ref.watch(screenshotsProvider.future);
@@ -111,53 +128,18 @@ final screenshotBytesProvider =
     }
   }
   if (row == null) return null;
+  if (row.s3ObjectKey != null) {
+    return ref.watch(remoteScreenshotBytesProvider(row).future);
+  }
   return ref.read(screenshotStoreProvider).readDecrypted(row);
 });
 
-final remoteScreenshotBytesProvider =
-    FutureProvider.family<Uint8List?, String>((ref, url) {
-  return ref.read(trackerApiControllerProvider).fetchScreenshotBytes(url);
-});
-
-class _RemoteScreenshotCard extends ConsumerWidget {
-  const _RemoteScreenshotCard({required this.row});
-
-  final Map<String, dynamic> row;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final url = row['url']?.toString();
-    final bytes = url == null ? null : ref.watch(remoteScreenshotBytesProvider(url));
-    final theme = Theme.of(context);
-    final takenAt = DateTime.tryParse(row['taken_at']?.toString() ?? '')?.toLocal();
-    return WitrackSurface(
-      padding: const EdgeInsets.all(10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: bytes == null
-                  ? const Center(child: Text('Image unavailable'))
-                  : bytes.when(
-                      loading: () => const Center(child: CircularProgressIndicator()),
-                      error: (_, _) => const Center(child: Text('Image unavailable')),
-                      data: (data) => data == null
-                          ? const Center(child: Text('Image unavailable'))
-                          : Image.memory(data, fit: BoxFit.cover, width: double.infinity),
-                    ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            takenAt == null ? 'Unknown time' : DateFormat('MMM d · HH:mm:ss').format(takenAt),
-            style: theme.textTheme.labelLarge,
-          ),
-          Text('Display ${(int.tryParse('${row['display_index']}') ?? 0) + 1}', style: theme.textTheme.bodySmall),
-        ],
-      ),
-    );
+String? _metadataValue(Screenshot row, String key) {
+  try {
+    final value = jsonDecode(row.metadataJson ?? '');
+    return value is Map ? value[key]?.toString() : null;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -166,11 +148,11 @@ class ScreenshotsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final shots = ref.watch(remoteScreenshotsProvider);
+    final shots = ref.watch(screenshotsProvider);
     ref.listen<DateTime?>(
       trackingControllerProvider.select((s) => s.lastScreenshotAt),
       (previous, next) {
-        if (previous != next) ref.invalidate(remoteScreenshotsProvider);
+        if (previous != next) ref.invalidate(screenshotsProvider);
       },
     );
     final filter = ref.watch(screenshotFilterProvider);
@@ -363,10 +345,8 @@ class ScreenshotsScreen extends ConsumerWidget {
                     final visibleRows = filter.day == null
                         ? rows
                         : rows.where((row) {
-                            final at = DateTime.tryParse(
-                              row['taken_at']?.toString() ?? '',
-                            )?.toLocal();
-                            return at != null && ScreenshotStore.dayKey(at) == filter.day;
+                            final at = row.takenAt.toLocal();
+                            return ScreenshotStore.dayKey(at) == filter.day;
                           }).toList();
                     if (visibleRows.isEmpty) {
                       return WitrackSurface(
@@ -406,7 +386,7 @@ class ScreenshotsScreen extends ConsumerWidget {
                             ),
                             itemCount: visibleRows.length,
                             itemBuilder: (context, index) {
-                              return _RemoteScreenshotCard(row: visibleRows[index]);
+                              return _ScreenshotCard(row: visibleRows[index]);
                             },
                           ),
                         ),

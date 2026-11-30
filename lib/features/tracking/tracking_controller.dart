@@ -144,60 +144,13 @@ class TrackingController extends Notifier<TrackingUiState> {
     );
     final user = ref.read(authControllerProvider).user;
     if (user != null) {
-      final today =
-          await ref.read(sessionRepositoryProvider).trackedToday(user.id);
+      final today = await ref
+          .read(sessionRepositoryProvider)
+          .trackedToday(user.id);
       final workspaceId = await ref
           .read(projectRepositoryProvider)
           .ensureDefaultWorkspace(user.id);
       state = state.copyWith(todayTracked: today, workspaceId: workspaceId);
-      unawaited(_processPendingUploads(user));
-    }
-  }
-
-  Future<void> _processPendingUploads(AuthUser user) async {
-    try {
-      final store = ref.read(screenshotStoreProvider);
-      final pending = await store.getPendingUploads();
-      // ignore: avoid_print
-      print('[witrack.screenshots] Startup retry queue: ${pending.length} screenshot(s)');
-      for (final row in pending) {
-        try {
-          // ignore: avoid_print
-          print('[witrack.screenshots] Retrying pending screenshot ${row.id}');
-          final pngBytes = await store.readDecrypted(row);
-          if (pngBytes == null || pngBytes.isEmpty) {
-            developer.log('Skipping unreadable pending screenshot ${row.id}', name: 'witrack.screenshots');
-            continue;
-          }
-          final objectKey = await ref.read(trackerApiControllerProvider).uploadScreenshotToS3(
-                user: user,
-                screenshotId: row.id,
-                sessionId: row.sessionId,
-                takenAt: row.takenAt,
-                takenDay: row.takenDay ?? ScreenshotStore.dayKey(row.takenAt.toLocal()),
-                pngBytes: pngBytes,
-                displayIndex: row.displayIndex,
-              );
-          if (objectKey != null) {
-            await store.updateUploadStatus(
-              id: row.id,
-              status: 'uploaded',
-              s3ObjectKey: objectKey,
-              uploadedAt: DateTime.now().toUtc(),
-            );
-          }
-        } catch (e) {
-          // ignore: avoid_print
-          print('[witrack.screenshots] Pending upload failed ${row.id}: $e');
-          developer.log('Pending screenshot S3 upload failed for ${row.id}: $e', name: 'witrack.screenshots');
-          await store.updateUploadStatus(
-            id: row.id,
-            status: 'failed',
-          );
-        }
-      }
-    } catch (e) {
-      developer.log('Error processing pending screenshot uploads: $e', name: 'witrack.screenshots');
     }
   }
 
@@ -222,8 +175,9 @@ class TrackingController extends Notifier<TrackingUiState> {
     required String projectId,
     required String projectName,
   }) async {
-    final task =
-        await ref.read(projectRepositoryProvider).firstOpenTask(projectId);
+    final task = await ref
+        .read(projectRepositoryProvider)
+        .firstOpenTask(projectId);
     if (task == null) {
       selectProjectOnly(projectId: projectId, projectName: projectName);
       return;
@@ -265,7 +219,8 @@ class TrackingController extends Notifier<TrackingUiState> {
     bool startIfStopped = true,
   }) async {
     final same = state.projectId == projectId && state.taskId == taskId;
-    final open = state.status == TrackingStatus.tracking ||
+    final open =
+        state.status == TrackingStatus.tracking ||
         state.status == TrackingStatus.idle ||
         state.status == TrackingStatus.paused;
 
@@ -312,8 +267,9 @@ class TrackingController extends Notifier<TrackingUiState> {
       state = state.copyWith(clearTask: true);
       return;
     }
-    final open =
-        await ref.read(projectRepositoryProvider).listOpenTasks(projectId);
+    final open = await ref
+        .read(projectRepositoryProvider)
+        .listOpenTasks(projectId);
     if (open.isEmpty) {
       state = state.copyWith(clearTask: true);
       return;
@@ -345,8 +301,9 @@ class TrackingController extends Notifier<TrackingUiState> {
       return;
     }
     final next = projects.first;
-    final task =
-        await ref.read(projectRepositoryProvider).firstOpenTask(next.id);
+    final task = await ref
+        .read(projectRepositoryProvider)
+        .firstOpenTask(next.id);
     if (task == null) {
       selectProjectOnly(projectId: next.id, projectName: next.name);
       return;
@@ -380,7 +337,9 @@ class TrackingController extends Notifier<TrackingUiState> {
           .read(sessionRepositoryProvider)
           .closeOpenIdleInterval(sessionId: previous, at: now);
       final snap = _clock.snapshotMs();
-      await ref.read(sessionRepositoryProvider).completeSession(
+      await ref
+          .read(sessionRepositoryProvider)
+          .completeSession(
             sessionId: previous,
             activeMs: snap['activeMs']!,
             idleMs: snap['idleMs']!,
@@ -388,9 +347,14 @@ class TrackingController extends Notifier<TrackingUiState> {
           );
     }
 
-    final workspaceId = state.workspaceId ??
-        await ref.read(projectRepositoryProvider).ensureDefaultWorkspace(user.id);
-    final sessionId = await ref.read(sessionRepositoryProvider).createSession(
+    final workspaceId =
+        state.workspaceId ??
+        await ref
+            .read(projectRepositoryProvider)
+            .ensureDefaultWorkspace(user.id);
+    final sessionId = await ref
+        .read(sessionRepositoryProvider)
+        .createSession(
           userId: user.id,
           workspaceId: workspaceId,
           projectId: projectId,
@@ -401,15 +365,17 @@ class TrackingController extends Notifier<TrackingUiState> {
     _totalBuckets = 0;
     _productivityWindowStart = now.toUtc();
     _clock.start(now);
-    final nextStatus = resumeStatus == TrackingStatus.paused ||
+    final nextStatus =
+        resumeStatus == TrackingStatus.paused ||
             resumeStatus == TrackingStatus.idle
         ? resumeStatus
         : TrackingStatus.tracking;
     if (nextStatus != TrackingStatus.tracking) {
       _clock.transition(nextStatus, now);
     }
-    final today =
-        await ref.read(sessionRepositoryProvider).trackedToday(user.id);
+    final today = await ref
+        .read(sessionRepositoryProvider)
+        .trackedToday(user.id);
     state = state.copyWith(
       status: nextStatus,
       sessionId: sessionId,
@@ -446,7 +412,10 @@ class TrackingController extends Notifier<TrackingUiState> {
         final remote = await repository.loadRemote(token: user!.token!);
         if (remote != null) return remote;
       } catch (error) {
-        developer.log('Could not load tracker preferences from API: $error', name: 'witrack.settings');
+        developer.log(
+          'Could not load tracker preferences from API: $error',
+          name: 'witrack.settings',
+        );
       }
     }
     return repository.load();
@@ -465,11 +434,14 @@ class TrackingController extends Notifier<TrackingUiState> {
       clearError: true,
     );
     try {
-      final workspaceId = state.workspaceId ??
+      final workspaceId =
+          state.workspaceId ??
           await ref
               .read(projectRepositoryProvider)
               .ensureDefaultWorkspace(user.id);
-      final sessionId = await ref.read(sessionRepositoryProvider).createSession(
+      final sessionId = await ref
+          .read(sessionRepositoryProvider)
+          .createSession(
             userId: user.id,
             workspaceId: workspaceId,
             projectId: state.projectId,
@@ -485,7 +457,9 @@ class TrackingController extends Notifier<TrackingUiState> {
       _startTicker();
       await _engine.start();
       try {
-        await ref.read(trackerApiControllerProvider).syncAttendance(
+        await ref
+            .read(trackerApiControllerProvider)
+            .syncAttendance(
               user: user,
               sessionId: sessionId,
               startedAt: _trackingStartedAt!,
@@ -496,7 +470,10 @@ class TrackingController extends Notifier<TrackingUiState> {
               note: state.taskName ?? state.projectName,
             );
       } catch (apiError) {
-        developer.log('Attendance API check-in failed: $apiError', name: 'witrack.attendance');
+        developer.log(
+          'Attendance API check-in failed: $apiError',
+          name: 'witrack.attendance',
+        );
       }
       state = state.copyWith(
         status: TrackingStatus.tracking,
@@ -553,9 +530,13 @@ class TrackingController extends Notifier<TrackingUiState> {
     final stoppedAt = DateTime.now();
     _clock.tick(stoppedAt);
     final stoppedTime = _clock.snapshotMs();
-    if (attendanceSessionId != null && attendanceStartedAt != null && trackingUser != null) {
+    if (attendanceSessionId != null &&
+        attendanceStartedAt != null &&
+        trackingUser != null) {
       try {
-        await ref.read(trackerApiControllerProvider).syncAttendance(
+        await ref
+            .read(trackerApiControllerProvider)
+            .syncAttendance(
               user: trackingUser,
               sessionId: attendanceSessionId,
               startedAt: attendanceStartedAt,
@@ -566,7 +547,10 @@ class TrackingController extends Notifier<TrackingUiState> {
               note: state.taskName ?? state.projectName,
             );
       } catch (apiError) {
-        developer.log('Attendance API check-out failed: $apiError', name: 'witrack.attendance');
+        developer.log(
+          'Attendance API check-out failed: $apiError',
+          name: 'witrack.attendance',
+        );
       }
     }
     _consoleSummaryTimer?.cancel();
@@ -584,7 +568,9 @@ class TrackingController extends Notifier<TrackingUiState> {
           .read(sessionRepositoryProvider)
           .closeOpenIdleInterval(sessionId: sessionId, at: now);
       final snap = _clock.snapshotMs();
-      await ref.read(sessionRepositoryProvider).completeSession(
+      await ref
+          .read(sessionRepositoryProvider)
+          .completeSession(
             sessionId: sessionId,
             activeMs: snap['activeMs']!,
             idleMs: snap['idleMs']!,
@@ -592,8 +578,9 @@ class TrackingController extends Notifier<TrackingUiState> {
           );
       final user = ref.read(authControllerProvider).user;
       if (user != null) {
-        final today =
-            await ref.read(sessionRepositoryProvider).trackedToday(user.id);
+        final today = await ref
+            .read(sessionRepositoryProvider)
+            .trackedToday(user.id);
         state = state.copyWith(todayTracked: today);
       }
     }
@@ -638,7 +625,10 @@ class TrackingController extends Notifier<TrackingUiState> {
         minutes: _settings.screenshotIntervalMinutes.clamp(1, 15),
       );
       state = state.copyWith(nextScreenshotAt: DateTime.now().add(interval));
-      _consoleSummaryTimer = Timer.periodic(interval, (_) => _onTrackingInterval());
+      _consoleSummaryTimer = Timer.periodic(
+        interval,
+        (_) => _onTrackingInterval(),
+      );
       _policyRefreshTimer = Timer.periodic(
         const Duration(minutes: 1),
         (_) => _refreshOrganizationPolicy(),
@@ -653,10 +643,14 @@ class TrackingController extends Notifier<TrackingUiState> {
     final user = ref.read(authControllerProvider).user;
     if (user?.token?.isNotEmpty != true) return;
     try {
-      final next = await ref.read(settingsRepositoryProvider).loadRemote(token: user!.token!);
+      final next = await ref
+          .read(settingsRepositoryProvider)
+          .loadRemote(token: user!.token!);
       if (next == null) return;
-      final changed = next.screenshotEnabled != _settings.screenshotEnabled ||
-          next.screenshotIntervalMinutes != _settings.screenshotIntervalMinutes ||
+      final changed =
+          next.screenshotEnabled != _settings.screenshotEnabled ||
+          next.screenshotIntervalMinutes !=
+              _settings.screenshotIntervalMinutes ||
           next.idleThresholdMinutes != _settings.idleThresholdMinutes ||
           next.autoPauseOnIdle != _settings.autoPauseOnIdle ||
           next.excludeIdleFromActive != _settings.excludeIdleFromActive ||
@@ -670,7 +664,10 @@ class TrackingController extends Notifier<TrackingUiState> {
       );
       _rescheduleScreenshots();
     } catch (error) {
-      developer.log('Organization tracker policy refresh failed: $error', name: 'witrack.settings');
+      developer.log(
+        'Organization tracker policy refresh failed: $error',
+        name: 'witrack.settings',
+      );
     }
   }
 
@@ -687,7 +684,9 @@ class TrackingController extends Notifier<TrackingUiState> {
       final elapsed = _clock.snapshotMs();
       if (user != null && attendanceId != null && startedAt != null) {
         try {
-          await ref.read(trackerApiControllerProvider).syncAttendance(
+          await ref
+              .read(trackerApiControllerProvider)
+              .syncAttendance(
                 user: user,
                 sessionId: attendanceId,
                 startedAt: startedAt,
@@ -698,7 +697,10 @@ class TrackingController extends Notifier<TrackingUiState> {
                 note: state.taskName ?? state.projectName,
               );
         } catch (error) {
-          developer.log('Attendance interval API update failed: $error', name: 'witrack.attendance');
+          developer.log(
+            'Attendance interval API update failed: $error',
+            name: 'witrack.attendance',
+          );
         }
       }
       if (_settings.screenshotEnabled) {
@@ -737,28 +739,28 @@ class TrackingController extends Notifier<TrackingUiState> {
     final previous = _sessionId;
     if (user == null || previous == null) return;
     _clock.tick(at);
-    await ref.read(sessionRepositoryProvider).closeOpenAppUsage(
-          sessionId: previous,
-          at: at,
-        );
-    await ref.read(sessionRepositoryProvider).closeOpenIdleInterval(
-          sessionId: previous,
-          at: at,
-        );
+    await ref
+        .read(sessionRepositoryProvider)
+        .closeOpenAppUsage(sessionId: previous, at: at);
+    await ref
+        .read(sessionRepositoryProvider)
+        .closeOpenIdleInterval(sessionId: previous, at: at);
     final snapshot = _clock.snapshotMs();
-    await ref.read(sessionRepositoryProvider).completeSession(
+    await ref
+        .read(sessionRepositoryProvider)
+        .completeSession(
           sessionId: previous,
           activeMs: snapshot['activeMs']!,
           idleMs: snapshot['idleMs']!,
           pausedMs: snapshot['pausedMs']!,
           endedAt: at,
         );
-    await ref.read(sessionRepositoryProvider).addEvent(
-          sessionId: previous,
-          type: 'interval_completed',
-          at: at,
-        );
-    final nextId = await ref.read(sessionRepositoryProvider).createSession(
+    await ref
+        .read(sessionRepositoryProvider)
+        .addEvent(sessionId: previous, type: 'interval_completed', at: at);
+    final nextId = await ref
+        .read(sessionRepositoryProvider)
+        .createSession(
           userId: user.id,
           workspaceId: state.workspaceId,
           projectId: state.projectId,
@@ -769,16 +771,17 @@ class TrackingController extends Notifier<TrackingUiState> {
     _activeBuckets = 0;
     _totalBuckets = 0;
     _productivityWindowStart = at.toUtc();
-    await ref.read(sessionRepositoryProvider).openAppUsage(
+    await ref
+        .read(sessionRepositoryProvider)
+        .openAppUsage(
           sessionId: nextId,
           appName: state.currentApp ?? 'Unknown',
           at: at,
         );
     if (state.status == TrackingStatus.idle) {
-      await ref.read(sessionRepositoryProvider).openIdleInterval(
-            sessionId: nextId,
-            at: at,
-          );
+      await ref
+          .read(sessionRepositoryProvider)
+          .openIdleInterval(sessionId: nextId, at: at);
     }
     state = state.copyWith(sessionId: nextId);
   }
@@ -831,6 +834,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       DateTime? last;
       for (final image in images) {
         final row = await store.persistCapture(
+          userId: ref.read(authControllerProvider).user?.id,
           sessionId: sessionId,
           projectId: state.projectId,
           taskId: state.taskId,
@@ -850,27 +854,37 @@ class TrackingController extends Notifier<TrackingUiState> {
         final authUser = ref.read(authControllerProvider).user;
         if (authUser != null) {
           try {
-            final objectKey = await ref.read(trackerApiControllerProvider).uploadScreenshotToS3(
+            final upload = await ref
+                .read(trackerApiControllerProvider)
+                .uploadScreenshotToS3(
                   user: authUser,
                   screenshotId: row.id,
                   sessionId: sessionId,
                   takenAt: row.takenAt,
-                  takenDay: row.takenDay ?? ScreenshotStore.dayKey(row.takenAt.toLocal()),
+                  takenDay:
+                      row.takenDay ??
+                      ScreenshotStore.dayKey(row.takenAt.toLocal()),
                   pngBytes: image.pngBytes,
                   displayIndex: row.displayIndex,
                 );
-            if (objectKey != null) {
+            if (upload != null) {
               await store.updateUploadStatus(
                 id: row.id,
                 status: 'uploaded',
-                s3ObjectKey: objectKey,
+                s3ObjectKey: upload.objectKey,
+                s3Url: upload.downloadUrl,
                 uploadedAt: DateTime.now().toUtc(),
               );
             }
           } catch (apiError) {
             // ignore: avoid_print
-            print('[witrack.screenshots] Upload failed ${row.id}: $apiError');
-            developer.log('Screenshot S3 upload failed: $apiError', name: 'witrack.screenshots');
+            print(
+              '[witrack.screenshots] Direct S3 upload failed ${row.id}: $apiError',
+            );
+            developer.log(
+              'Direct S3 screenshot upload failed: $apiError',
+              name: 'witrack.screenshots',
+            );
             await store.updateUploadStatus(id: row.id, status: 'failed');
           }
         }
@@ -883,7 +897,9 @@ class TrackingController extends Notifier<TrackingUiState> {
           lastScreenshotAt: last.toLocal(),
           activityPercent: productivity.percent,
         );
-        await ref.read(sessionRepositoryProvider).addEvent(
+        await ref
+            .read(sessionRepositoryProvider)
+            .addEvent(
               sessionId: sessionId,
               type: isTest ? 'screenshot_test' : 'screenshot',
               payload:
@@ -912,10 +928,9 @@ class TrackingController extends Notifier<TrackingUiState> {
     if (event.status == TrackingStatus.idle &&
         previous != TrackingStatus.idle) {
       unawaited(
-        ref.read(sessionRepositoryProvider).openIdleInterval(
-              sessionId: _sessionId!,
-              at: event.at,
-            ),
+        ref
+            .read(sessionRepositoryProvider)
+            .openIdleInterval(sessionId: _sessionId!, at: event.at),
       );
       // Fire from the status source of truth (not UI listen) so idle toasts
       // always show when the session actually becomes Idle.
@@ -929,18 +944,16 @@ class TrackingController extends Notifier<TrackingUiState> {
     if (previous == TrackingStatus.idle &&
         event.status == TrackingStatus.tracking) {
       unawaited(
-        ref.read(sessionRepositoryProvider).closeOpenIdleInterval(
-              sessionId: _sessionId!,
-              at: event.at,
-            ),
+        ref
+            .read(sessionRepositoryProvider)
+            .closeOpenIdleInterval(sessionId: _sessionId!, at: event.at),
       );
     }
 
     unawaited(
-      ref.read(sessionRepositoryProvider).updateState(
-            sessionId: _sessionId!,
-            state: event.status.name,
-          ),
+      ref
+          .read(sessionRepositoryProvider)
+          .updateState(sessionId: _sessionId!, state: event.status.name),
     );
     unawaited(_persistDurations());
 
@@ -955,8 +968,9 @@ class TrackingController extends Notifier<TrackingUiState> {
     if (_sessionId == null) return;
     _totalBuckets += 1;
     if (event.isActiveSignal) _activeBuckets += 1;
-    final percent =
-        _totalBuckets == 0 ? 0.0 : (_activeBuckets / _totalBuckets) * 100.0;
+    final percent = _totalBuckets == 0
+        ? 0.0
+        : (_activeBuckets / _totalBuckets) * 100.0;
     state = state.copyWith(
       secondsSinceLastInput: event.secondsSinceLastInput,
       isActiveSignal: event.isActiveSignal,
@@ -964,7 +978,9 @@ class TrackingController extends Notifier<TrackingUiState> {
       activityPercent: percent,
     );
     unawaited(
-      ref.read(sessionRepositoryProvider).addActivitySample(
+      ref
+          .read(sessionRepositoryProvider)
+          .addActivitySample(
             sessionId: _sessionId!,
             sampledAt: event.sampledAt,
             secondsSinceLastInput: event.secondsSinceLastInput,
@@ -978,7 +994,9 @@ class TrackingController extends Notifier<TrackingUiState> {
     if (_sessionId == null) return;
     state = state.copyWith(currentApp: event.appName);
     unawaited(
-      ref.read(sessionRepositoryProvider).openAppUsage(
+      ref
+          .read(sessionRepositoryProvider)
+          .openAppUsage(
             sessionId: _sessionId!,
             appName: event.appName,
             exeName: event.exeName,
@@ -986,7 +1004,9 @@ class TrackingController extends Notifier<TrackingUiState> {
           ),
     );
     unawaited(
-      ref.read(sessionRepositoryProvider).addEvent(
+      ref
+          .read(sessionRepositoryProvider)
+          .addEvent(
             sessionId: _sessionId!,
             type: 'foreground',
             payload: event.appName,
@@ -1036,7 +1056,9 @@ class TrackingController extends Notifier<TrackingUiState> {
     final sessionId = _sessionId;
     if (sessionId == null) return;
     final snap = _clock.snapshotMs();
-    await ref.read(sessionRepositoryProvider).updateDurations(
+    await ref
+        .read(sessionRepositoryProvider)
+        .updateDurations(
           sessionId: sessionId,
           activeMs: snap['activeMs']!,
           idleMs: snap['idleMs']!,
@@ -1063,5 +1085,5 @@ class TrackingController extends Notifier<TrackingUiState> {
 
 final trackingControllerProvider =
     NotifierProvider<TrackingController, TrackingUiState>(
-  TrackingController.new,
-);
+      TrackingController.new,
+    );
