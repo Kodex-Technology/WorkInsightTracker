@@ -7,7 +7,9 @@
   "scripts": {
     "start": "node src/index.js",
     "bootstrap": "node scripts/bootstrap_admins.mjs",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:s3-upload": "node scripts/test_s3_upload.mjs",
+    "test:s3-curl-upload": "node scripts/test_s3_curl_upload.mjs"
   },
   "engines": {
     "node": ">=20"

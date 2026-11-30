@@ -301,6 +301,14 @@ export function buildRouter() {
         requiredHeaders: result.requiredHeaders,
       });
     } catch (e) {
+      console.error('[witrack.s3] Failed to create screenshot upload URL', {
+        screenshotId: req.body?.screenshotId,
+        name: e.name,
+        message: e.message,
+        code: e.Code || e.code,
+        httpStatusCode: e.$metadata?.httpStatusCode,
+        requestId: e.$metadata?.requestId,
+      });
       next(e);
     }
   });

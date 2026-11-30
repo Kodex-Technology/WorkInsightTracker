@@ -30,7 +30,7 @@ class TrackerApiController {
       print('[witrack.attendance] skipped: signed-in user has no API token (local development accounts cannot update server attendance).');
       return;
     }
-   
+
     final userData = _userData(user);
     final employmentId = userData['employee_id_tracker_activity'] ??
         userData['attendance_user_id'] ??
@@ -109,7 +109,8 @@ class TrackerApiController {
       return null;
     }
 
-    final request = http.MultipartRequest('POST', AppEnv.apiUri('tracker/screenshots/s3'))
+    final uri = AppEnv.apiUri('tracker/screenshots/s3');
+    final request = http.MultipartRequest('POST', uri)
       ..headers.addAll(_headers(user))
       ..fields.addAll({
         'id': screenshotId,
@@ -123,17 +124,42 @@ class TrackerApiController {
         pngBytes,
         filename: '$screenshotId.png',
       ));
-    final streamed = await request.send();
-    final response = await http.Response.fromStream(streamed);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Screenshot upload failed (${response.statusCode}): ${response.body}');
+    developer.log(
+      'Starting screenshot upload: id=$screenshotId endpoint=${uri.origin}${uri.path} bytes=${pngBytes.length}',
+      name: 'witrack.screenshots',
+    );
+    try {
+      final streamed = await request.send();
+      final response = await http.Response.fromStream(streamed);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final responseExcerpt = response.body.length > 4000
+            ? '${response.body.substring(0, 4000)}...'
+            : response.body;
+        throw Exception(
+          'Screenshot upload failed (${response.statusCode}): $responseExcerpt',
+        );
+      }
+      final data = jsonDecode(response.body);
+      final objectKey = data is Map ? data['object_key']?.toString() : null;
+      if (objectKey == null || objectKey.isEmpty) {
+        throw Exception(
+          'Screenshot upload succeeded but the API returned no S3 object_key.',
+        );
+      }
+      developer.log(
+        'Screenshot upload succeeded: id=$screenshotId objectKey=$objectKey',
+        name: 'witrack.screenshots',
+      );
+      return objectKey;
+    } catch (error, stackTrace) {
+      developer.log(
+        'Screenshot upload failed: id=$screenshotId endpoint=${uri.origin}${uri.path}: $error',
+        name: 'witrack.screenshots',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      rethrow;
     }
-    final data = jsonDecode(response.body);
-    final objectKey = data is Map ? data['object_key']?.toString() : null;
-    if (objectKey == null || objectKey.isEmpty) {
-      throw Exception('Screenshot upload succeeded but the API returned no S3 object_key.');
-    }
-    return objectKey;
   }
 
   Future<List<Map<String, dynamic>>> listS3Screenshots({
