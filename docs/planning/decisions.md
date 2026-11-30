@@ -84,3 +84,9 @@
 **Why:** Validate real screenshot capture and S3 storage while the PHP upload endpoint is unavailable. The local flow is for development validation; production signing authentication and deployment remain a separate decision.
 **Date:** 2026-11-30
 
+## ADR-015 — Laravel screenshot metadata and attendance sync
+
+**Decision:** Keep the Node service responsible for private S3 signing and direct image transfer. After upload, the desktop saves the screenshot ID, session ID, object key, and signed GET URL through authenticated Laravel APIs. Laravel scopes screenshot list, create, and URL refresh operations to the authenticated portal user; Drift caches those records for gallery use. Enable the existing authenticated attendance sync to Laravel at Start, configured intervals, and Stop.
+**Why:** The portal needs durable, user-scoped screenshot/session metadata and attendance updates. S3 paths use stable public IDs from the signer, while database ownership uses Laravel's authenticated user ID.
+**Date:** 2026-11-30
+

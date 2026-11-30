@@ -155,7 +155,7 @@ Returns same shape for dashboard/calendar rebuild on another device.
 → { "uploadUrl": "https://…signed…", "id": "shot_…" }
 ```
 
-The desktop validation flow uses the local Node signing service: `POST /api/v1/screenshots/meta` returns a short-lived S3 PUT URL for `users/{user_id}/YYYY-MM-DD/{uuid}.png`, then the desktop uploads PNG bytes directly to private S3. `GET /api/v1/screenshots/url` returns a 10-minute signed GET URL. AWS credentials remain on the Node service. This flow does not call the PHP screenshot endpoints.
+The desktop obtains a short-lived PUT URL from the local Node signing service for `users/{stable_public_user_id}/YYYY-MM-DD/{uuid}.png`, then uploads PNG bytes directly to private S3. After S3 confirms the upload, it posts `id`, `session_id`, `object_key`, and the signed GET URL to authenticated Laravel `POST /api/tracker/screenshots`. Laravel stores the user-scoped metadata and returns it from `GET /api/tracker/screenshots`; it never accepts a user ID from the client for ownership. Expired GET links are refreshed through the signer and written back with `PUT /api/tracker/screenshots/{id}/url`. AWS credentials remain on the signing service.
 
 ### `GET /v1/screenshots/url`
 
@@ -170,8 +170,8 @@ The local Node signing service creates the signed GET URL returned to the deskto
 ### Desktop tracker events (implemented)
 
 - `POST /api/tracker/attendance` requires `auth:api` and records the authenticated user's check-in at Start and check-out at Stop.
-- `POST /api/tracker/screenshots/s3` and `GET /api/tracker/screenshots` remain legacy Laravel routes; the current desktop capture flow does not call them.
-- Automatic interval captures and manual test captures request URLs from the Node signing service, PUT PNG bytes directly to S3, and print the signed GET URL. New screenshots keep local metadata for tracking/productivity but their image bytes are not persisted on desktop.
+- `POST /api/tracker/screenshots` saves screenshot metadata after direct S3 upload; `GET /api/tracker/screenshots` returns only the authenticated user's records. `PUT /api/tracker/screenshots/{id}/url` refreshes an owned record's signed URL.
+- Automatic interval captures and manual test captures request URLs from the Node signing service, PUT PNG bytes directly to S3, then save the object key and signed GET URL in Laravel linked to the session. Drift caches the same user-scoped rows for the gallery; screenshot image bytes are not persisted on desktop.
 
 Attendance interval sync uses `POST /api/tracker/attendance` with the ScreenIO-compatible `{ id, employmentId, from, to, note, projectId }` shape at Start, each organization-configured interval, and Stop. `from` and `to` are Unix seconds; Laravel interprets them in `Asia/Karachi`, excludes Normal or removed accounts, applies shift selection, and updates check-in/check-out on the matching tracker attendance row. Start sends `to == from`; later requests update the same UUID with the current `to`.
 

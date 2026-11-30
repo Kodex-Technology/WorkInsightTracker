@@ -88,6 +88,92 @@ class TrackerApiController {
     );
   }
 
+  Future<Map<String, dynamic>> saveScreenshotMetadata({
+    required AuthUser user,
+    required String screenshotId,
+    required String sessionId,
+    required DateTime takenAt,
+    required String objectKey,
+    required String s3Url,
+    required int byteSize,
+    required int displayIndex,
+  }) async {
+    if (user.token?.isNotEmpty != true) {
+      throw StateError(
+        'A portal sign-in token is required to save screenshots to Laravel.',
+      );
+    }
+    final response = await http.post(
+      AppEnv.apiUri('tracker/screenshots/metadata'),
+      headers: {..._headers(user), 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'id': screenshotId,
+        'session_id': sessionId,
+        'taken_at': takenAt.toUtc().toIso8601String(),
+        'display_index': displayIndex,
+        'object_key': objectKey,
+        's3_url': s3Url,
+        'byte_size': byteSize,
+      }),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        'Screenshot metadata save failed (${response.statusCode}): ${response.body}',
+      );
+    }
+    final body = jsonDecode(response.body);
+    if (body is! Map<String, dynamic>) {
+      throw Exception('Invalid screenshot metadata response.');
+    }
+    return body;
+  }
+
+  Future<List<Map<String, dynamic>>> listLaravelScreenshots({
+    required AuthUser user,
+    String? from,
+    String? to,
+    String? sessionId,
+  }) async {
+    if (user.token?.isNotEmpty != true) return const [];
+    final query = <String, String>{'per_page': '100'};
+    if (from != null) query['from'] = from;
+    if (to != null) query['to'] = to;
+    if (sessionId != null) query['session_id'] = sessionId;
+    final response = await http.get(
+      AppEnv.apiUri('tracker/screenshots').replace(queryParameters: query),
+      headers: _headers(user),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        'Screenshot listing failed (${response.statusCode}): ${response.body}',
+      );
+    }
+    final body = jsonDecode(response.body);
+    if (body is! Map || body['data'] is! List) return const [];
+    return (body['data'] as List)
+        .whereType<Map<dynamic, dynamic>>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
+  }
+
+  Future<void> updateLaravelScreenshotUrl({
+    required AuthUser user,
+    required String screenshotId,
+    required String s3Url,
+  }) async {
+    if (user.token?.isNotEmpty != true) return;
+    final response = await http.put(
+      AppEnv.apiUri('tracker/screenshots/$screenshotId/url'),
+      headers: {..._headers(user), 'Content-Type': 'application/json'},
+      body: jsonEncode({'s3_url': s3Url}),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        'Screenshot URL refresh save failed (${response.statusCode}): ${response.body}',
+      );
+    }
+  }
+
   String _karachiIso(int epochSeconds) {
     final shifted = DateTime.fromMillisecondsSinceEpoch(
       epochSeconds * 1000,
@@ -171,10 +257,7 @@ class TrackerApiController {
         );
       }
       final metadata = jsonDecode(response.body);
-       developer.log(
-            'Meta Data: ${metadata}',
-            name: 'witrack',
-          );
+      developer.log('Meta Data: ${metadata}', name: 'witrack');
       if (metadata is! Map<String, dynamic>) {
         throw Exception('S3 signer returned an invalid response.');
       }
@@ -206,9 +289,21 @@ class TrackerApiController {
       // Older signer processes return only the PUT URL. Keep that deployed
       // response shape working while newer servers also return downloadUrl.
       if (downloadUrl == null || downloadUrl.isEmpty) {
-        downloadUrl = await getScreenshotUrl(
+        downloadUrl = await getScreenshotUrl(user: user, objectKey: objectKey);
+      }
+
+      // Persist the S3 URL and session association in Laravel. The gallery
+      // reads this authenticated, user-scoped record list and caches it in Drift.
+      if (user.token?.isNotEmpty == true) {
+        await saveScreenshotMetadata(
           user: user,
+          screenshotId: screenshotId,
+          sessionId: sessionId,
+          takenAt: takenAt,
           objectKey: objectKey,
+          s3Url: downloadUrl,
+          byteSize: pngBytes.length,
+          displayIndex: displayIndex,
         );
       }
 
