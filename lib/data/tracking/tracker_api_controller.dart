@@ -129,7 +129,11 @@ class TrackerApiController {
       throw Exception('Screenshot upload failed (${response.statusCode}): ${response.body}');
     }
     final data = jsonDecode(response.body);
-    return data is Map ? data['object_key']?.toString() : null;
+    final objectKey = data is Map ? data['object_key']?.toString() : null;
+    if (objectKey == null || objectKey.isEmpty) {
+      throw Exception('Screenshot upload succeeded but the API returned no S3 object_key.');
+    }
+    return objectKey;
   }
 
   Future<List<Map<String, dynamic>>> listS3Screenshots({

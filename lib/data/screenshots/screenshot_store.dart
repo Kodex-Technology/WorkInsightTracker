@@ -308,9 +308,10 @@ class ScreenshotStore {
     return (_db.select(_db.screenshots)
           ..where((t) =>
               (t.uploadStatus.isNull() |
-                  t.uploadStatus.equals('pending')))
+                  t.uploadStatus.equals('pending') |
+                  t.uploadStatus.equals('failed')))
           ..orderBy([(t) => OrderingTerm.desc(t.takenAt)])
-          ..limit(1))
+          ..limit(100))
         .get();
   }
 }

@@ -7,7 +7,10 @@ import { initFirebase } from './firebase.js';
 import { buildRouter } from './routes.js';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
+// Prefer server-specific settings, then fall back to the desktop repo's root
+// env file for local development. Production deployments should set env vars.
 dotenv.config({ path: path.join(serverDir, '../.env') });
+dotenv.config({ path: path.join(serverDir, '../../.env'), override: false });
 
 const port = Number(process.env.PORT) || 8787;
 const origin = process.env.ADMIN_PORTAL_ORIGIN || 'http://127.0.0.1:5173';
