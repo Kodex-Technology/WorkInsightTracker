@@ -15,8 +15,8 @@ import 'package:witrack/features/tracking/tracking_controller.dart';
 
 final screenshotFilterProvider =
     NotifierProvider<ScreenshotFilterNotifier, ScreenshotFilter>(
-  ScreenshotFilterNotifier.new,
-);
+      ScreenshotFilterNotifier.new,
+    );
 
 class ScreenshotFilterNotifier extends Notifier<ScreenshotFilter> {
   @override
@@ -34,15 +34,13 @@ class ScreenshotFilterNotifier extends Notifier<ScreenshotFilter> {
       state = state.copyWith(day: day, clearDay: day == null);
 
   void setProject(String? projectId) => state = state.copyWith(
-        projectId: projectId,
-        clearProject: projectId == null,
-        clearTask: true,
-      );
+    projectId: projectId,
+    clearProject: projectId == null,
+    clearTask: true,
+  );
 
-  void setTask(String? taskId) => state = state.copyWith(
-        taskId: taskId,
-        clearTask: taskId == null,
-      );
+  void setTask(String? taskId) =>
+      state = state.copyWith(taskId: taskId, clearTask: taskId == null);
 
   void clearProjectIfMissing(Iterable<String> projectIds) {
     final id = state.projectId;
@@ -59,15 +57,90 @@ class ScreenshotFilterNotifier extends Notifier<ScreenshotFilter> {
   }
 }
 
-final screenshotsProvider = StreamProvider<List<Screenshot>>((ref) {
+final screenshotsProvider = StreamProvider<List<Screenshot>>((ref) async* {
   final filter = ref.watch(screenshotFilterProvider);
-  final userId = ref.watch(authControllerProvider).user?.id;
-  if (userId == null) return Stream.value(const <Screenshot>[]);
-  return ref
-      .watch(screenshotStoreProvider)
+  final user = ref.watch(authControllerProvider).user;
+  if (user == null) {
+    yield const <Screenshot>[];
+    return;
+  }
+  final userId = user.id;
+  final store = ref.watch(screenshotStoreProvider);
+  if (user.token?.isNotEmpty == true) {
+    try {
+      final remote = await ref
+          .read(trackerApiControllerProvider)
+          .listLaravelScreenshots(user: user);
+      for (final row in remote) {
+        final id = row['id']?.toString();
+        final sessionId = row['session_id']?.toString();
+        final objectKey = row['s3_object_key']?.toString();
+        var url = row['url']?.toString();
+        final takenAt = DateTime.tryParse(row['taken_at']?.toString() ?? '');
+        if (id == null ||
+            sessionId == null ||
+            objectKey == null ||
+            url == null ||
+            takenAt == null) {
+          continue;
+        }
+        if (_signedUrlIsExpired(url)) {
+          url = await ref
+              .read(trackerApiControllerProvider)
+              .getScreenshotUrl(user: user, objectKey: objectKey);
+          await ref
+              .read(trackerApiControllerProvider)
+              .updateLaravelScreenshotUrl(
+                user: user,
+                screenshotId: id,
+                s3Url: url,
+              );
+        }
+        await store.upsertRemoteScreenshot(
+          id: id,
+          sessionId: sessionId,
+          userId: userId,
+          objectKey: objectKey,
+          s3Url: url,
+          takenAt: takenAt,
+          displayIndex: int.tryParse('${row['display_index']}') ?? 0,
+          byteSize: int.tryParse('${row['byte_size']}') ?? 0,
+        );
+      }
+    } catch (error) {
+      // Keep the locally cached gallery available when the API is unreachable.
+    }
+  }
+  yield* store
       .watchFiltered(filter)
-      .map((rows) => rows.where((row) => _metadataValue(row, 'userId') == userId).toList());
+      .map(
+        (rows) => rows
+            .where((row) => _metadataValue(row, 'userId') == userId)
+            .toList(),
+      );
 });
+
+bool _signedUrlIsExpired(String value) {
+  try {
+    final query = Uri.parse(value).queryParameters;
+    final rawDate = query['X-Amz-Date'];
+    final lifetime = int.tryParse(query['X-Amz-Expires'] ?? '');
+    if (rawDate == null || lifetime == null) return false;
+    final date = DateTime.utc(
+      int.parse(rawDate.substring(0, 4)),
+      int.parse(rawDate.substring(4, 6)),
+      int.parse(rawDate.substring(6, 8)),
+      int.parse(rawDate.substring(9, 11)),
+      int.parse(rawDate.substring(11, 13)),
+      int.parse(rawDate.substring(13, 15)),
+    );
+    return !date
+        .add(Duration(seconds: lifetime))
+        .isAfter(DateTime.now().toUtc());
+  } catch (_) {
+    return true;
+  }
+}
 
 final screenshotDaysProvider = FutureProvider<List<String>>((ref) async {
   final userId = ref.watch(authControllerProvider).user?.id;
@@ -86,8 +159,10 @@ final screenshotProjectsProvider = StreamProvider<List<Project>>((ref) async* {
   yield* repo.watchActiveProjects(workspaceId);
 });
 
-final screenshotTasksProvider =
-    StreamProvider.family<List<Task>, String?>((ref, projectId) {
+final screenshotTasksProvider = StreamProvider.family<List<Task>, String?>((
+  ref,
+  projectId,
+) {
   if (projectId == null) {
     return Stream.value(const <Task>[]);
   }
@@ -96,29 +171,41 @@ final screenshotTasksProvider =
 
 final remoteScreenshotBytesProvider =
     FutureProvider.family<Uint8List?, Screenshot>((ref, row) async {
-  final user = ref.read(authControllerProvider).user;
-  if (user == null || row.s3ObjectKey == null) return null;
-  var url = _metadataValue(row, 's3Url');
-  if (url == null || row.uploadedAt == null ||
-      DateTime.now().toUtc().difference(row.uploadedAt!.toUtc()) >
-          const Duration(minutes: 9)) {
-    url = await ref.read(trackerApiControllerProvider).getScreenshotUrl(
-          user: user,
-          objectKey: row.s3ObjectKey!,
-        );
-    await ref.read(screenshotStoreProvider).updateUploadStatus(
-          id: row.id,
-          status: 'uploaded',
-          s3ObjectKey: row.s3ObjectKey,
-          s3Url: url,
-          uploadedAt: DateTime.now().toUtc(),
-        );
-  }
-  return ref.read(trackerApiControllerProvider).fetchScreenshotBytes(url);
-});
+      final user = ref.read(authControllerProvider).user;
+      if (user == null || row.s3ObjectKey == null) return null;
+      var url = _metadataValue(row, 's3Url');
+      if (url == null ||
+          _signedUrlIsExpired(url) ||
+          row.uploadedAt == null ||
+          DateTime.now().toUtc().difference(row.uploadedAt!.toUtc()) >
+              const Duration(minutes: 9)) {
+        url = await ref
+            .read(trackerApiControllerProvider)
+            .getScreenshotUrl(user: user, objectKey: row.s3ObjectKey!);
+        await ref
+            .read(screenshotStoreProvider)
+            .updateUploadStatus(
+              id: row.id,
+              status: 'uploaded',
+              s3ObjectKey: row.s3ObjectKey,
+              s3Url: url,
+              uploadedAt: DateTime.now().toUtc(),
+            );
+        await ref
+            .read(trackerApiControllerProvider)
+            .updateLaravelScreenshotUrl(
+              user: user,
+              screenshotId: row.id,
+              s3Url: url,
+            );
+      }
+      return ref.read(trackerApiControllerProvider).fetchScreenshotBytes(url);
+    });
 
-final screenshotBytesProvider =
-    FutureProvider.family<Uint8List?, String>((ref, screenshotId) async {
+final screenshotBytesProvider = FutureProvider.family<Uint8List?, String>((
+  ref,
+  screenshotId,
+) async {
   final rows = await ref.watch(screenshotsProvider.future);
   Screenshot? row;
   for (final item in rows) {
@@ -185,8 +272,8 @@ class ScreenshotsScreen extends ConsumerWidget {
                   FilledButton.tonalIcon(
                     onPressed: isRunning
                         ? () => ref
-                            .read(trackingControllerProvider.notifier)
-                            .captureTestScreenshot()
+                              .read(trackingControllerProvider.notifier)
+                              .captureTestScreenshot()
                         : null,
                     icon: const Icon(Icons.camera_alt_outlined, size: 16),
                     label: const Text('Test capture'),
@@ -210,7 +297,8 @@ class ScreenshotsScreen extends ConsumerWidget {
                         data: (list) {
                           final options = <String?>[
                             null,
-                            if (filter.day != null && !list.contains(filter.day))
+                            if (filter.day != null &&
+                                !list.contains(filter.day))
                               filter.day,
                             ...list,
                           ];
@@ -248,10 +336,9 @@ class ScreenshotsScreen extends ConsumerWidget {
                         error: (e, _) => Text('$e'),
                         data: (list) {
                           final ids = list.map((p) => p.id).toSet();
-                          final safeProjectId =
-                              ids.contains(filter.projectId)
-                                  ? filter.projectId
-                                  : null;
+                          final safeProjectId = ids.contains(filter.projectId)
+                              ? filter.projectId
+                              : null;
                           if (filter.projectId != null &&
                               safeProjectId == null) {
                             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -294,8 +381,9 @@ class ScreenshotsScreen extends ConsumerWidget {
                         error: (e, _) => Text('$e'),
                         data: (list) {
                           final ids = list.map((t) => t.id).toSet();
-                          final safeTaskId =
-                              ids.contains(filter.taskId) ? filter.taskId : null;
+                          final safeTaskId = ids.contains(filter.taskId)
+                              ? filter.taskId
+                              : null;
                           if (filter.taskId != null && safeTaskId == null) {
                             WidgetsBinding.instance.addPostFrameCallback((_) {
                               ref
@@ -327,8 +415,8 @@ class ScreenshotsScreen extends ConsumerWidget {
                             onChanged: filter.projectId == null
                                 ? null
                                 : (v) => ref
-                                    .read(screenshotFilterProvider.notifier)
-                                    .setTask(v),
+                                      .read(screenshotFilterProvider.notifier)
+                                      .setTask(v),
                           );
                         },
                       ),
@@ -379,11 +467,11 @@ class ScreenshotsScreen extends ConsumerWidget {
                           child: GridView.builder(
                             gridDelegate:
                                 const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: 260,
-                              mainAxisSpacing: 14,
-                              crossAxisSpacing: 14,
-                              childAspectRatio: 0.92,
-                            ),
+                                  maxCrossAxisExtent: 260,
+                                  mainAxisSpacing: 14,
+                                  crossAxisSpacing: 14,
+                                  childAspectRatio: 0.92,
+                                ),
                             itemCount: visibleRows.length,
                             itemBuilder: (context, index) {
                               return _ScreenshotCard(row: visibleRows[index]);
@@ -478,7 +566,8 @@ class _ScreenshotCard extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    DateFormat('MMM d · HH:mm:ss').format(row.takenAt.toLocal()),
+                    DateFormat('MMM d · HH:mm:ss')
+                        .format(row.takenAt.toLocal()),
                     style: theme.textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -591,9 +680,9 @@ class _ScreenshotCard extends ConsumerWidget {
                                         '${prod.percent.toStringAsFixed(0)}% productive',
                                         style: theme.textTheme.headlineSmall
                                             ?.copyWith(
-                                          color: theme.colorScheme.primary,
-                                          fontWeight: FontWeight.w800,
-                                        ),
+                                              color: theme.colorScheme.primary,
+                                              fontWeight: FontWeight.w800,
+                                            ),
                                       ),
                                       const SizedBox(height: 8),
                                       _ProductivityBar(
@@ -654,7 +743,8 @@ class _ScreenshotCard extends ConsumerWidget {
                                           style: theme.textTheme.bodySmall,
                                         )
                                       else
-                                        for (final event in prod.events.reversed)
+                                        for (final event
+                                            in prod.events.reversed)
                                           Padding(
                                             padding: const EdgeInsets.only(
                                               bottom: 8,
@@ -670,18 +760,19 @@ class _ScreenshotCard extends ConsumerWidget {
                                                       event.at.toLocal(),
                                                     ),
                                                     style: theme
-                                                        .textTheme.labelSmall,
+                                                        .textTheme
+                                                        .labelSmall,
                                                   ),
                                                 ),
                                                 Expanded(
                                                   child: Text(
                                                     event.label == null ||
-                                                            event.label!
-                                                                .isEmpty
+                                                            event.label!.isEmpty
                                                         ? event.title
                                                         : '${event.title}: ${event.label}',
                                                     style: theme
-                                                        .textTheme.bodySmall,
+                                                        .textTheme
+                                                        .bodySmall,
                                                   ),
                                                 ),
                                               ],
@@ -782,10 +873,7 @@ class _ProductivitySummaryCard extends StatelessWidget {
 }
 
 class _ProductivityBar extends StatelessWidget {
-  const _ProductivityBar({
-    required this.percent,
-    this.height = 8,
-  });
+  const _ProductivityBar({required this.percent, this.height = 8});
 
   final double percent;
   final double height;

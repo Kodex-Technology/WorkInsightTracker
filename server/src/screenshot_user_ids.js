@@ -12,16 +12,22 @@ export async function getScreenshotPublicUserId(authUid) {
 
   return db.runTransaction(async (transaction) => {
     const userSnapshot = await transaction.get(userRef);
-    if (userSnapshot.exists) return userSnapshot.data().publicUserId;
+    if (userSnapshot.exists) {
+      const existing = userSnapshot.data().publicUserId;
+      if (typeof existing === 'string' && /^user\d+$/.test(existing)) {
+        return existing;
+      }
+      // Repair incomplete/legacy mapping documents without changing valid IDs.
+    }
 
     const counterSnapshot = await transaction.get(counterRef);
     const nextNumber = Number(counterSnapshot.data()?.lastNumber || 0) + 1;
     const publicUserId = `user${nextNumber}`;
     transaction.set(counterRef, { lastNumber: nextNumber }, { merge: true });
-    transaction.create(userRef, {
+    transaction.set(userRef, {
       publicUserId,
       createdAt: new Date().toISOString(),
-    });
+    }, { merge: true });
     return publicUserId;
   });
 }

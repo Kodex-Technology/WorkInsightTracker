@@ -19,7 +19,7 @@
 - S3 object key: `users/{user_id}/YYYY-MM-DD/{uuid}.png`.
 - S3 server-side AES-256 encryption is requested by the signer. Persist the signed GET URL for the gallery; refresh it only when it expires.
 - AWS credentials stay in the Node service and never ship in the desktop app.
-- Each screenshot row is associated with its signed-in user and local session, and stores its S3 object key and latest signed URL in Drift metadata. The gallery reads these rows instead of polling/listing a separate remote endpoint.
+- Each screenshot row is associated with its signed-in user and local session, and stores its S3 object key and latest signed URL in Drift metadata. The gallery filters local rows by signed-in user, then fetches each linked S3 object through a refreshed signed URL instead of listing S3 or polling a separate remote endpoint.
 - Uploads happen only after interval/manual capture. Failed uploads are not retried automatically at startup.
 - New screenshot image files are not retained locally.
 

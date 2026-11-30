@@ -142,8 +142,8 @@ class AuthRepository {
     final portalUuid = userData['uuid']?.toString().trim();
     final portalId = userData['id']?.toString().trim();
     final stablePortalId = portalUuid != null && portalUuid.isNotEmpty
-        ? 'portal_$portalUuid'
-        : (portalId != null && portalId.isNotEmpty ? 'portal_$portalId' : null);
+        ? 'user_uuid_$portalUuid'
+        : (portalId != null && portalId.isNotEmpty ? 'user_uuid_$portalId' : null);
 
     User? existing;
     if (stablePortalId != null) {

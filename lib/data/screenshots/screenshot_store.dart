@@ -187,10 +187,9 @@ class ScreenshotStore {
             height: height,
             byteSize: Value(pngBytes.length),
             isTestCapture: Value(isTestCapture),
-            metadataJson: Value(jsonEncode({
-              ...?metadata,
-              if (userId != null) 'userId': userId,
-            })),
+            metadataJson: Value(
+              jsonEncode({...?metadata, if (userId != null) 'userId': userId}),
+            ),
           ),
         );
   }
@@ -265,7 +264,10 @@ class ScreenshotStore {
     return query.watch();
   }
 
-  Future<List<String>> distinctTakenDays({String? userId, int limit = 60}) async {
+  Future<List<String>> distinctTakenDays({
+    String? userId,
+    int limit = 60,
+  }) async {
     final rows =
         await (_db.select(_db.screenshots)
               ..orderBy([(t) => OrderingTerm.desc(t.takenAt)])
@@ -327,6 +329,49 @@ class ScreenshotStore {
             : const Value.absent(),
       ),
     );
+  }
+
+  Future<void> upsertRemoteScreenshot({
+    required String id,
+    required String sessionId,
+    required String userId,
+    required String objectKey,
+    required String s3Url,
+    required DateTime takenAt,
+    int displayIndex = 0,
+    int byteSize = 0,
+  }) async {
+    final existing = await (_db.select(
+      _db.screenshots,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    final metadata = <String, Object?>{};
+    try {
+      final decoded = jsonDecode(existing?.metadataJson ?? '{}');
+      if (decoded is Map) metadata.addAll(Map<String, Object?>.from(decoded));
+    } catch (_) {}
+    metadata.addAll({'userId': userId, 's3Url': s3Url});
+    await _db
+        .into(_db.screenshots)
+        .insertOnConflictUpdate(
+          ScreenshotsCompanion.insert(
+            id: id,
+            sessionId: sessionId,
+            displayIndex: displayIndex,
+            takenAt: takenAt.toUtc(),
+            filePath: existing?.filePath ?? '',
+            width: existing?.width ?? 0,
+            height: existing?.height ?? 0,
+            byteSize: Value(byteSize),
+            isTestCapture: Value(existing?.isTestCapture ?? false),
+            projectId: Value(existing?.projectId),
+            taskId: Value(existing?.taskId),
+            takenDay: Value(dayKey(takenAt.toLocal())),
+            metadataJson: Value(jsonEncode(metadata)),
+            uploadStatus: const Value('uploaded'),
+            s3ObjectKey: Value(objectKey),
+            uploadedAt: Value(DateTime.now().toUtc()),
+          ),
+        );
   }
 
   String? _userId(Screenshot row) {

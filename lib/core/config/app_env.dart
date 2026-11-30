@@ -103,7 +103,7 @@ abstract final class AppEnv {
         'ENABLE_ATTENDANCE_INTEGRATION',
         const String.fromEnvironment(
           'ENABLE_ATTENDANCE_INTEGRATION',
-          defaultValue: 'false',
+          defaultValue: 'true',
         ),
       ).toLowerCase() ==
       'true';
@@ -113,7 +113,7 @@ abstract final class AppEnv {
         'ENABLE_REMOTE_TRACKING_SYNC',
         const String.fromEnvironment(
           'ENABLE_REMOTE_TRACKING_SYNC',
-          defaultValue: 'false',
+          defaultValue: 'true',
         ),
       ).toLowerCase() ==
       'true';
