@@ -155,6 +155,10 @@ class TrackingController extends Notifier<TrackingUiState> {
         if (_uploadsPausedForAuth) _signedOutAfterUnauthorized = true;
         return;
       }
+      if (previous?.user?.token == token &&
+          previous?.user?.id == next.user?.id) {
+        return;
+      }
       if (!_uploadsPausedForAuth ||
           token != _pausedUploaderToken ||
           _signedOutAfterUnauthorized) {
@@ -202,7 +206,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       idleThresholdSeconds: _settings.idleThresholdMinutes * 60,
       autoPauseOnIdle: _settings.autoPauseOnIdle,
     );
-    unawaited(_processPendingUploads(force: true));
+    unawaited(_processPendingUploads());
     if (user != null) {
       final today = await ref
           .read(sessionRepositoryProvider)
@@ -1106,12 +1110,16 @@ class TrackingController extends Notifier<TrackingUiState> {
         ScreenshotPipelineLog.step(
           row.id,
           '2/6 sign-request',
-          'skipped reason=stored_object_key tokenPresent=yes',
+          'refresh viewing link reason=stored_object_key tokenPresent=yes',
+        );
+        final s3Url = await api.getScreenshotUrl(
+          user: user,
+          objectKey: objectKey,
         );
         ScreenshotPipelineLog.step(
           row.id,
           '3/6 sign-response',
-          'skipped objectKey=$objectKey',
+          'viewing link received objectKey=$objectKey',
         );
         ScreenshotPipelineLog.step(
           row.id,
@@ -1123,7 +1131,14 @@ class TrackingController extends Notifier<TrackingUiState> {
           screenshotId: row.id,
           sessionId: row.sessionId,
           takenAt: row.takenAt,
+          takenDay:
+              RegExp(r'/(\d{4}-\d{2}-\d{2})/[^/]+$')
+                  .firstMatch(objectKey)
+                  ?.group(1) ??
+              row.takenDay ??
+              ScreenshotStore.dayKey(row.takenAt.toLocal()),
           objectKey: objectKey,
+          s3Url: s3Url,
           byteSize: row.byteSize,
           displayIndex: row.displayIndex,
         );
@@ -1177,7 +1192,10 @@ class TrackingController extends Notifier<TrackingUiState> {
       );
       final attempts = (_uploadRetryCounts[row.id] ?? 0) + 1;
       _uploadRetryCounts[row.id] = attempts;
-      final delaySeconds = (30 * (1 << (attempts - 1))).clamp(30, 900).toInt();
+      final delaySeconds =
+          error is ScreenshotMetadataException && error.statusCode == 422
+          ? 3600
+          : (30 * (1 << (attempts - 1).clamp(0, 5))).clamp(30, 900).toInt();
       final nextRetry = DateTime.now().add(Duration(seconds: delaySeconds));
       _uploadRetryAt[row.id] = nextRetry;
       ScreenshotPipelineLog.step(

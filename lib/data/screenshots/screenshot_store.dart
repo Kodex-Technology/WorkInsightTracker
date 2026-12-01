@@ -372,6 +372,7 @@ class ScreenshotStore {
     required String objectKey,
     required String s3Url,
     required DateTime takenAt,
+    String? takenDay,
     int displayIndex = 0,
     int byteSize = 0,
   }) async {
@@ -399,7 +400,9 @@ class ScreenshotStore {
             isTestCapture: Value(existing?.isTestCapture ?? false),
             projectId: Value(existing?.projectId),
             taskId: Value(existing?.taskId),
-            takenDay: Value(dayKey(takenAt.toLocal())),
+            takenDay: Value(
+              takenDay ?? existing?.takenDay ?? dayKey(takenAt.toLocal()),
+            ),
             metadataJson: Value(jsonEncode(metadata)),
             uploadStatus: const Value('uploaded'),
             s3ObjectKey: Value(objectKey),
@@ -424,7 +427,9 @@ class ScreenshotStore {
                 (t.uploadStatus.isNull() |
                     t.uploadStatus.equals('pending') |
                     t.uploadStatus.equals('failed')) &
-                t.filePath.isNotValue('') &
+                (t.filePath.isNotValue('') |
+                    (t.s3ObjectKey.isNotNull() &
+                        t.s3ObjectKey.isNotValue(''))) &
                 t.uploadedAt.isNull(),
           )
           ..orderBy([(t) => OrderingTerm.desc(t.takenAt)])

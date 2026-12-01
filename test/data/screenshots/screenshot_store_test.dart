@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:witrack/data/database/app_database.dart';
@@ -80,9 +81,28 @@ void main() {
         s3ObjectKey: 'users/utest/2026-12-01/${uploaded.id}.png',
         uploadedAt: DateTime.now().toUtc(),
       );
+      await database
+          .into(database.screenshots)
+          .insert(
+            ScreenshotsCompanion.insert(
+              id: 'remote-only-failed',
+              sessionId: 'session',
+              displayIndex: 0,
+              takenAt: DateTime.now().toUtc(),
+              filePath: '',
+              width: 0,
+              height: 0,
+              uploadStatus: const Value('failed'),
+              s3ObjectKey: const Value('already-uploaded'),
+            ),
+          );
 
       final retryable = await store.getPendingUploads();
-      expect(retryable.map((row) => row.id).toSet(), {pending.id, failed.id});
+      expect(retryable.map((row) => row.id).toSet(), {
+        pending.id,
+        failed.id,
+        'remote-only-failed',
+      });
       expect(retryable.every((row) => row.uploadedAt == null), isTrue);
     },
   );

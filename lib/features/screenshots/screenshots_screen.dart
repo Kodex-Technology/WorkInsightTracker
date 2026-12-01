@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,8 @@ import 'package:witrack/data/database/app_database.dart';
 import 'package:witrack/data/providers.dart';
 import 'package:witrack/data/screenshots/screenshot_store.dart';
 import 'package:witrack/data/tracking/productivity.dart';
+import 'package:witrack/data/tracking/screenshot_pipeline_log.dart';
+import 'package:witrack/data/tracking/tracker_api_controller.dart';
 import 'package:witrack/domain/tracking/tracking_state.dart';
 import 'package:witrack/features/auth/auth_controller.dart';
 import 'package:witrack/features/tracking/tracking_controller.dart';
@@ -76,19 +79,23 @@ final screenshotsProvider = StreamProvider<List<Screenshot>>((ref) async* {
         final sessionId = row['session_id']?.toString();
         final objectKey =
             row['object_key']?.toString() ?? row['s3_object_key']?.toString();
-        var url = row['url']?.toString();
+        var url = row['s3_url']?.toString() ?? row['url']?.toString();
         final takenAt = DateTime.tryParse(row['taken_at']?.toString() ?? '');
         if (id == null ||
             sessionId == null ||
             objectKey == null ||
-            url == null ||
             takenAt == null) {
           continue;
         }
-        if (_signedUrlIsExpired(url)) {
+        if (url == null ||
+            !isValidScreenshotUrl(url) ||
+            _signedUrlIsExpired(url)) {
           url = await ref
               .read(trackerApiControllerProvider)
               .getScreenshotUrl(user: user, objectKey: objectKey);
+          if (!isValidScreenshotUrl(url)) {
+            throw const ScreenshotInvalidUrlException();
+          }
           await ref
               .read(trackerApiControllerProvider)
               .updateScreenshotUrl(user: user, screenshotId: id, s3Url: url);
@@ -100,12 +107,16 @@ final screenshotsProvider = StreamProvider<List<Screenshot>>((ref) async* {
           objectKey: objectKey,
           s3Url: url,
           takenAt: takenAt,
+          takenDay: row['taken_day']?.toString(),
           displayIndex: int.tryParse('${row['display_index']}') ?? 0,
           byteSize: int.tryParse('${row['byte_size']}') ?? 0,
         );
       }
     } catch (error) {
-      // Keep the locally cached gallery available when the API is unreachable.
+      developer.log(
+        'Screenshot gallery sync failed: ${ScreenshotPipelineLog.safeText('$error', secrets: [user.token ?? ''])}',
+        name: 'witrack.screenshots',
+      );
     }
   }
   yield* store
@@ -170,15 +181,20 @@ final remoteScreenshotBytesProvider =
     FutureProvider.family<Uint8List?, Screenshot>((ref, row) async {
       final user = ref.read(authControllerProvider).user;
       if (user == null || row.s3ObjectKey == null) return null;
-      var url = _metadataValue(row, 's3Url');
-      if (url == null ||
-          _signedUrlIsExpired(url) ||
-          row.uploadedAt == null ||
-          DateTime.now().toUtc().difference(row.uploadedAt!.toUtc()) >
-              const Duration(minutes: 9)) {
-        url = await ref
-            .read(trackerApiControllerProvider)
-            .getScreenshotUrl(user: user, objectKey: row.s3ObjectKey!);
+      final api = ref.read(trackerApiControllerProvider);
+      Future<String> refreshUrl() async {
+        final url = await api.getScreenshotUrl(
+          user: user,
+          objectKey: row.s3ObjectKey!,
+        );
+        if (!isValidScreenshotUrl(url)) {
+          throw const ScreenshotInvalidUrlException();
+        }
+        await api.updateScreenshotUrl(
+          user: user,
+          screenshotId: row.id,
+          s3Url: url,
+        );
         await ref
             .read(screenshotStoreProvider)
             .updateUploadStatus(
@@ -188,11 +204,26 @@ final remoteScreenshotBytesProvider =
               s3Url: url,
               uploadedAt: DateTime.now().toUtc(),
             );
-        await ref
-            .read(trackerApiControllerProvider)
-            .updateScreenshotUrl(user: user, screenshotId: row.id, s3Url: url);
+        return url;
       }
-      return ref.read(trackerApiControllerProvider).fetchScreenshotBytes(url);
+
+      var url = _metadataValue(row, 's3Url');
+      var refreshed = false;
+      if (url == null ||
+          !isValidScreenshotUrl(url) ||
+          _signedUrlIsExpired(url) ||
+          row.uploadedAt == null ||
+          DateTime.now().toUtc().difference(row.uploadedAt!.toUtc()) >
+              const Duration(minutes: 9)) {
+        url = await refreshUrl();
+        refreshed = true;
+      }
+      var bytes = await api.fetchScreenshotBytes(url);
+      if (bytes == null && !refreshed) {
+        url = await refreshUrl();
+        bytes = await api.fetchScreenshotBytes(url);
+      }
+      return bytes;
     });
 
 final screenshotBytesProvider = FutureProvider.family<Uint8List?, String>((
@@ -208,7 +239,7 @@ final screenshotBytesProvider = FutureProvider.family<Uint8List?, String>((
     }
   }
   if (row == null) return null;
-  if (row.s3ObjectKey != null) {
+  if (row.s3ObjectKey != null && row.uploadStatus == 'uploaded') {
     return ref.watch(remoteScreenshotBytesProvider(row).future);
   }
   return ref.read(screenshotStoreProvider).readDecrypted(row);
@@ -559,8 +590,9 @@ class _ScreenshotCard extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    DateFormat('MMM d · HH:mm:ss')
-                        .format(row.takenAt.toLocal()),
+                    DateFormat(
+                      'MMM d · HH:mm:ss',
+                    ).format(row.takenAt.toLocal()),
                     style: theme.textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),

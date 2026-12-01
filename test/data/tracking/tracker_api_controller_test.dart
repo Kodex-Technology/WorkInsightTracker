@@ -29,6 +29,7 @@ void main() {
   );
   final pngBytes = Uint8List.fromList([137, 80, 78, 71]);
   final takenAt = DateTime.utc(2026, 12, 1, 10);
+  const screenshotId = 'c29cd4ee-0387-4e51-9223-1625d812e7e6';
 
   http.Response jsonResponse(Map<String, Object?> value, {int status = 200}) =>
       http.Response(
@@ -63,7 +64,7 @@ void main() {
             'contentType',
             'contentLength',
           });
-          expect(body['screenshotId'], 'screenshot-1');
+          expect(body['screenshotId'], screenshotId);
           expect(body['contentLength'], pngBytes.length);
           return jsonResponse(signerResponse());
         }
@@ -82,21 +83,31 @@ void main() {
         );
         final body = jsonDecode(request.body) as Map;
         expect(body, {
-          'id': 'screenshot-1',
+          'id': screenshotId,
           'session_id': 'session-1',
-          'taken_at': takenAt.toIso8601String(),
-          'display_index': 2,
           'object_key': 'users/uportal-user/2026-12-01/screenshot-1.png',
+          's3_url': 'https://storage.example.test/download?signature=private',
+          'taken_at': takenAt.toIso8601String(),
+          'taken_day': '2026-12-01',
+          'display_index': 2,
           'byte_size': pngBytes.length,
         });
-        expect(body.containsKey('s3_url'), isFalse);
+        expect(
+          body['id'],
+          matches(RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')),
+        );
+        expect(body['taken_day'], matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')));
+        expect(Uri.parse(body['s3_url'] as String).scheme, 'https');
+        expect((body['s3_url'] as String).length, lessThan(5000));
+        expect(body['display_index'], isA<int>());
+        expect(body['byte_size'], isA<int>());
         return jsonResponse({'ok': true});
       }),
     );
 
     final result = await controller.uploadScreenshotToS3(
       user: user,
-      screenshotId: 'screenshot-1',
+      screenshotId: screenshotId,
       sessionId: 'session-1',
       takenAt: takenAt,
       takenDay: '2026-12-01',
@@ -160,12 +171,19 @@ void main() {
     var signerCalls = 0;
     var putCalls = 0;
     var metadataCalls = 0;
+    var urlCalls = 0;
     String? savedObjectKey;
     final controller = TrackerApiController(
       client: MockClient((request) async {
         if (request.url.path.endsWith('/v1/screenshots/meta')) {
           signerCalls++;
           return jsonResponse(signerResponse());
+        }
+        if (request.url.path.endsWith('/v1/screenshots/url')) {
+          urlCalls++;
+          return jsonResponse({
+            'url': 'https://storage.example.test/fresh?signature=new',
+          });
         }
         if (request.url.host == 'storage.example.test') {
           putCalls++;
@@ -190,19 +208,102 @@ void main() {
     );
     expect(savedObjectKey, 'users/uportal-user/2026-12-01/screenshot-1.png');
 
+    final freshUrl = await controller.getScreenshotUrl(
+      user: user,
+      objectKey: savedObjectKey!,
+    );
     await controller.saveScreenshotMetadata(
       user: user,
       screenshotId: 'screenshot-retry',
       sessionId: 'session-1',
       takenAt: takenAt,
+      takenDay: '2026-12-01',
       objectKey: savedObjectKey!,
+      s3Url: freshUrl,
       byteSize: pngBytes.length,
       displayIndex: 0,
     );
 
     expect(signerCalls, 1);
+    expect(urlCalls, 1);
     expect(putCalls, 1);
     expect(metadataCalls, 2);
+    controller.close();
+  });
+
+  test(
+    'missing signer download URL fetches a viewing link after PUT',
+    () async {
+      final calls = <String>[];
+      final controller = TrackerApiController(
+        client: MockClient((request) async {
+          calls.add('${request.method} ${request.url.path}');
+          if (request.url.path.endsWith('/v1/screenshots/meta')) {
+            return jsonResponse(signerResponse()..remove('downloadUrl'));
+          }
+          if (request.url.host == 'storage.example.test') {
+            return http.Response('', 200);
+          }
+          if (request.url.path.endsWith('/v1/screenshots/url')) {
+            return jsonResponse({
+              'url': 'https://storage.example.test/fresh?signature=new',
+            });
+          }
+          expect(
+            (jsonDecode(request.body) as Map)['s3_url'],
+            'https://storage.example.test/fresh?signature=new',
+          );
+          return jsonResponse({'ok': true});
+        }),
+      );
+      await controller.uploadScreenshotToS3(
+        user: user,
+        screenshotId: screenshotId,
+        sessionId: 'session-1',
+        takenAt: takenAt,
+        takenDay: '2026-12-01',
+        pngBytes: pngBytes,
+      );
+      expect(calls.map((call) => call.split(' ').first), [
+        'POST',
+        'PUT',
+        'GET',
+        'POST',
+      ]);
+      controller.close();
+    },
+  );
+
+  test('missing or invalid viewing links never reach the PHP API', () async {
+    var calls = 0;
+    final controller = TrackerApiController(
+      client: MockClient((_) async {
+        calls++;
+        return jsonResponse({});
+      }),
+    );
+    for (final url in [
+      '',
+      'http://example.test/x',
+      'https:///missing-host',
+      'https://example.test/${'x' * 5000}',
+    ]) {
+      await expectLater(
+        controller.saveScreenshotMetadata(
+          user: user,
+          screenshotId: screenshotId,
+          sessionId: 'session-1',
+          takenAt: takenAt,
+          takenDay: '2026-12-01',
+          objectKey: 'key',
+          s3Url: url,
+          byteSize: 4,
+          displayIndex: 0,
+        ),
+        throwsA(isA<ScreenshotInvalidUrlException>()),
+      );
+    }
+    expect(calls, 0);
     controller.close();
   });
 

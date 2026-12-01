@@ -112,7 +112,9 @@ class TrackerApiController {
     required String screenshotId,
     required String sessionId,
     required DateTime takenAt,
+    required String takenDay,
     required String objectKey,
+    required String s3Url,
     required int byteSize,
     required int displayIndex,
   }) async {
@@ -122,6 +124,14 @@ class TrackerApiController {
       );
     }
     final uri = AppEnv.apiUri('tracker/screenshots/metadata');
+    if (!isValidScreenshotUrl(s3Url)) {
+      ScreenshotPipelineLog.step(
+        screenshotId,
+        '5/6 php-api-save',
+        'status=invalid_url reason=missing_or_invalid_https_viewing_link',
+      );
+      throw const ScreenshotInvalidUrlException();
+    }
     ScreenshotPipelineLog.step(
       screenshotId,
       '5/6 php-api-save',
@@ -136,9 +146,11 @@ class TrackerApiController {
         body: jsonEncode({
           'id': screenshotId,
           'session_id': sessionId,
-          'taken_at': takenAt.toUtc().toIso8601String(),
-          'display_index': displayIndex,
           'object_key': objectKey,
+          's3_url': s3Url,
+          'taken_at': takenAt.toUtc().toIso8601String(),
+          'taken_day': takenDay,
+          'display_index': displayIndex,
           'byte_size': byteSize,
         }),
       );
@@ -160,7 +172,7 @@ class TrackerApiController {
       rethrow;
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final excerpt = ScreenshotPipelineLog.excerpt(
+      final excerpt = ScreenshotPipelineLog.safeText(
         response.body,
         secrets: [if (user.token != null) user.token!],
       );
@@ -174,8 +186,9 @@ class TrackerApiController {
         '[witrack.screenshots] PHP-API-ISSUE: POST ${uri.path} '
         'status=${response.statusCode} response=$excerpt',
       );
-      throw Exception(
-        'Screenshot metadata save failed (${response.statusCode}): $excerpt',
+      throw ScreenshotMetadataException(
+        statusCode: response.statusCode,
+        details: excerpt,
       );
     }
     ScreenshotPipelineLog.step(
@@ -400,12 +413,17 @@ class TrackerApiController {
 
       await onObjectUploaded?.call(objectKey);
 
+      final viewingUrl = downloadUrl == null || downloadUrl.isEmpty
+          ? await getScreenshotUrl(user: user, objectKey: objectKey)
+          : downloadUrl;
       await saveScreenshotMetadata(
         user: user,
         screenshotId: screenshotId,
         sessionId: sessionId,
         takenAt: takenAt,
+        takenDay: takenDay,
         objectKey: objectKey,
+        s3Url: viewingUrl,
         byteSize: pngBytes.length,
         displayIndex: displayIndex,
       );
@@ -416,7 +434,7 @@ class TrackerApiController {
       );
       return ScreenshotS3UploadResult(
         objectKey: objectKey,
-        downloadUrl: downloadUrl,
+        downloadUrl: viewingUrl,
       );
     } catch (error) {
       developer.log(
@@ -446,8 +464,9 @@ class TrackerApiController {
     var page = 1;
     var lastPage = 1;
     do {
-      final listingUri = AppEnv.apiUri('tracker/screenshots')
-          .replace(queryParameters: {...query, 'page': '$page'});
+      final listingUri = AppEnv.apiUri(
+        'tracker/screenshots',
+      ).replace(queryParameters: {...query, 'page': '$page'});
       final response = await _client.get(listingUri, headers: _headers(user));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('Screenshot listing failed (${response.statusCode}).');
@@ -475,17 +494,54 @@ class TrackerApiController {
     required AuthUser user,
     required String objectKey,
   }) async {
-    final uri = AppEnv.s3SigningApiUri('v1/screenshots/url')
-        .replace(queryParameters: {'objectKey': objectKey});
+    final uri = AppEnv.s3SigningApiUri(
+      'v1/screenshots/url',
+    ).replace(queryParameters: {'objectKey': objectKey});
     final response = await _client.get(uri, headers: _uploaderHeaders(user));
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) {
+        throw const ScreenshotUploaderUnauthorizedException();
+      }
       throw Exception('S3 link refresh failed (${response.statusCode}).');
     }
     final data = jsonDecode(response.body);
     final url = data is Map<String, dynamic> ? data['url']?.toString() : null;
-    if (url == null || url.isEmpty) throw Exception('Signer returned no URL.');
+    if (url == null || url.isEmpty) throw const ScreenshotInvalidUrlException();
     return url;
   }
+}
+
+bool isValidScreenshotUrl(String value) {
+  if (value.isEmpty || value.length >= 5000 || value.trim() != value) {
+    return false;
+  }
+  final uri = Uri.tryParse(value);
+  return uri != null &&
+      uri.isAbsolute &&
+      uri.scheme == 'https' &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty;
+}
+
+class ScreenshotInvalidUrlException implements Exception {
+  const ScreenshotInvalidUrlException();
+
+  @override
+  String toString() => 'Screenshot viewing link is missing or invalid.';
+}
+
+class ScreenshotMetadataException implements Exception {
+  const ScreenshotMetadataException({
+    required this.statusCode,
+    required this.details,
+  });
+
+  final int statusCode;
+  final String details;
+
+  @override
+  String toString() =>
+      'Screenshot metadata save failed ($statusCode): $details';
 }
 
 class ScreenshotS3UploadResult {
