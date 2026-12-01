@@ -3,44 +3,71 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import { initFirebase } from './firebase.js';
 import { buildRouter } from './routes.js';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
-// Prefer server-specific settings, then fall back to the desktop repo's root
-// env file for local development. Production deployments should set env vars.
-dotenv.config({ path: path.join(serverDir, '../.env') });
-dotenv.config({ path: path.join(serverDir, '../../.env'), override: false });
+const envFile = process.env.ENV_FILE || path.join(serverDir, '../.env');
+dotenv.config({ path: envFile, override: false });
 
-const port = Number(process.env.PORT) || 8787;
-const origin = process.env.ADMIN_PORTAL_ORIGIN || 'http://127.0.0.1:5173';
+const isProduction = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
+const configuredKeys = (process.env.UPLOADER_API_KEYS || '').split(',').map((key) => key.trim()).filter(Boolean);
+if (configuredKeys.length === 0) {
+  if (isProduction) {
+    throw new Error('UPLOADER_API_KEYS is required in production');
+  }
+  if (process.env.UPLOADER_ALLOW_NO_KEY === 'true') {
+    console.warn('UPLOADER_API_KEYS is empty: development no-key bypass is enabled');
+  } else {
+    throw new Error('UPLOADER_API_KEYS is required unless development no-key bypass is explicitly enabled');
+  }
+}
 
 try {
   initFirebase();
-} catch (e) {
-  console.warn('Firebase Admin init warning (proceeding with fallback):', e.message);
+} catch (error) {
+  console.error('Firebase Admin initialization failed', { name: error.name, code: error.code });
 }
 
+const port = Number(process.env.PORT) || 8787;
 const app = express();
-app.use(
-  cors({
-    origin: [origin, 'http://localhost:5173', 'http://127.0.0.1:5173'],
-    credentials: true,
-  }),
-);
-app.use(express.json({ limit: '1mb' }));
-app.use('/api', buildRouter());
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(helmet({ crossOriginResourcePolicy: false }));
+
+const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(Object.assign(new Error('Origin not allowed'), { status: 403 }));
+  },
+  credentials: true,
+}));
+app.use(express.json({ limit: '64kb' }));
+
+const signingIpLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many requests' },
+});
+app.use('/api', signingIpLimiter, buildRouter());
 
 app.use((err, _req, res, _next) => {
-  const status = err.status || 500;
-  res.status(status).json({
-    error: err.message || 'Internal error',
-    code: err.code || undefined,
-  });
+  const status = Number.isInteger(err.status) ? err.status : 500;
+  if (status >= 500) console.error('[server-error]', { name: err.name, code: err.code });
+  if (isProduction) {
+    return res.status(status).json({ error: status === 500 ? 'Internal error' : err.message || 'Request failed' });
+  }
+  return res.status(status).json({ error: err.message || 'Internal error', code: err.code });
 });
 
 app.listen(port, '127.0.0.1', () => {
-  console.log(
-    `Witrack admin API listening on http://127.0.0.1:${port} (${process.env.APP_ENV || 'development'} / ${process.env.FIREBASE_PROJECT_ID})`,
-  );
+  console.log(`Uploader API listening on 127.0.0.1:${port} (${process.env.APP_ENV || 'development'})`);
 });

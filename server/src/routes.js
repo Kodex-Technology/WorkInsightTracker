@@ -7,7 +7,8 @@ import {
   normalizeRole,
   isAdminRole,
 } from './roles.js';
-import { requireAuth, requireAdmin } from './auth_middleware.js';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { requireAuth, requireAdmin, requireApiKey } from './auth_middleware.js';
 import { generateScreenshotDownloadUrl, generateScreenshotPresignedUrl } from './s3.js';
 import { getScreenshotPublicUserId } from './screenshot_user_ids.js';
 
@@ -15,18 +16,7 @@ export function buildRouter() {
   const router = Router();
 
   router.get('/health', (_req, res) => {
-    res.json({
-      ok: true,
-      service: 'witrack-admin-api',
-      env: process.env.APP_ENV || 'development',
-      projectId: process.env.FIREBASE_PROJECT_ID || null,
-      s3Configured: Boolean(
-        process.env.AWS_S3_BUCKET &&
-        process.env.AWS_REGION &&
-        process.env.AWS_ACCESS_KEY_ID &&
-        process.env.AWS_SECRET_ACCESS_KEY,
-      ),
-    });
+    res.json({ ok: true });
   });
 
   router.get('/me', requireAuth, async (req, res) => {
@@ -244,55 +234,56 @@ export function buildRouter() {
     }
   });
 
+  const signingKeyLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 60,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: (req) => req.apiKeyHash ? `key:${req.apiKeyHash}` : `ip:${ipKeyGenerator(req.ip)}`,
+    message: { error: 'Too many requests' },
+  });
+  router.use('/v1', requireApiKey, signingKeyLimiter);
+
   // Non-admin clients cannot hit privileged routes — explicit 403 probe helper for tests.
   router.post('/v1/screenshots/meta', async (req, res, next) => {
     try {
-      const authHeader = req.headers.authorization || '';
-      const match = authHeader.match(/^Bearer\s+(.+)$/i);
-      if (!match) {
-        return res.status(401).json({ error: 'Missing Bearer token' });
-      }
-      const token = match[1];
-
-      let authUid = null;
-      try {
-        const decoded = await getAuth().verifyIdToken(token, true);
-        authUid = decoded.uid;
-      } catch (_) {
-        const headerUserId = req.headers['x-backend-user-id'] || req.body.backendUserId;
-        if (headerUserId && typeof headerUserId === 'string' && headerUserId.trim().length > 0) {
-          authUid = headerUserId.trim();
-        } else {
-          return res.status(401).json({ error: 'Invalid or unverified token / missing user identification' });
-        }
-      }
-      const backendUserId = await getScreenshotPublicUserId(authUid);
+      const identity = await resolveAuthenticatedIdentity(req);
+      if (identity.status) return res.status(identity.status).json({ error: identity.error });
+      const backendUserId = identity.backendUserId;
 
       const { screenshotId, takenAt, takenDay } = req.body || {};
-      if (!screenshotId || typeof screenshotId !== 'string') {
-        return res.status(400).json({ error: 'screenshotId is required' });
+      if (!screenshotId || typeof screenshotId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(screenshotId)) {
+        return res.status(400).json({ error: 'Invalid screenshotId' });
       }
 
       let captureDate = takenDay;
-      if (!captureDate || typeof captureDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(captureDate)) {
-        if (takenAt) {
-          const d = new Date(takenAt);
-          if (!isNaN(d.getTime())) {
-            captureDate = d.toISOString().substring(0, 10);
-          }
-        }
+      if (takenDay !== undefined && (typeof takenDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(takenDay))) {
+        return res.status(400).json({ error: 'Invalid takenDay' });
       }
-      if (!captureDate) {
-        captureDate = new Date().toISOString().substring(0, 10);
+      if (!captureDate && takenAt) {
+        const date = new Date(takenAt);
+        if (!isNaN(date.getTime())) captureDate = date.toISOString().substring(0, 10);
+      }
+      if (!captureDate) captureDate = new Date().toISOString().substring(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(captureDate) || !isValidDate(captureDate)) {
+        return res.status(400).json({ error: 'Invalid takenDay' });
+      }
+      if (req.body.contentType !== undefined && req.body.contentType !== 'image/png') {
+        return res.status(400).json({ error: 'Only image/png is allowed' });
       }
 
-      const contentType = req.body.contentType === 'image/png' ? 'image/png' : 'application/octet-stream';
+      const contentLength = req.body.contentLength;
+      if (contentLength !== undefined && (!Number.isInteger(contentLength) || contentLength < 1 || contentLength > 10 * 1024 * 1024)) {
+        return res.status(400).json({ error: 'Invalid contentLength' });
+      }
+
       const result = await generateScreenshotPresignedUrl({
         backendUserId,
         captureDate,
         screenshotId,
         expiresIn: Number(req.body.expiresIn) || 300,
-        contentType,
+        contentType: 'image/png',
+        contentLength,
       });
       const downloadUrl = await generateScreenshotDownloadUrl({
         objectKey: result.objectKey,
@@ -307,40 +298,24 @@ export function buildRouter() {
         expiresIn: result.expiresIn,
         requiredHeaders: result.requiredHeaders,
       });
-    } catch (e) {
+    } catch (error) {
       console.error('[witrack.s3] Failed to create screenshot upload URL', {
-        screenshotId: req.body?.screenshotId,
-        name: e.name,
-        message: e.message,
-        code: e.Code || e.code,
-        httpStatusCode: e.$metadata?.httpStatusCode,
-        requestId: e.$metadata?.requestId,
+        name: error.name,
+        code: error.Code || error.code,
       });
-      next(e);
+      next(error);
     }
   });
 
   router.get('/v1/screenshots/url', async (req, res, next) => {
     try {
-      const authHeader = req.headers.authorization || '';
-      const match = authHeader.match(/^Bearer\s+(.+)$/i);
-      if (!match) return res.status(401).json({ error: 'Missing Bearer token' });
-      let authUid;
-      try {
-        authUid = (await getAuth().verifyIdToken(match[1], true)).uid;
-      } catch (_) {
-        authUid = req.headers['x-backend-user-id'] || req.query.backendUserId;
-      }
-      if (typeof authUid !== 'string' || !authUid.trim()) {
-        return res.status(401).json({ error: 'Invalid or missing user identity' });
-      }
-      const backendUserId = await getScreenshotPublicUserId(authUid);
+      const identity = await resolveAuthenticatedIdentity(req);
+      if (identity.status) return res.status(identity.status).json({ error: identity.error });
       const objectKey = req.query.objectKey;
-      const isOwnedKey = typeof objectKey === 'string' && (
-        objectKey.startsWith(`users/${backendUserId}/`) ||
-        objectKey.startsWith(`users/${authUid}/`)
-      );
-      if (!backendUserId || !isOwnedKey) {
+      if (typeof objectKey !== 'string' || objectKey.includes('..')) {
+        return res.status(400).json({ error: 'Invalid objectKey' });
+      }
+      if (!objectKey.startsWith(`users/${identity.backendUserId}/`)) {
         return res.status(403).json({ error: 'Screenshot does not belong to this user' });
       }
       const url = await generateScreenshotDownloadUrl({ objectKey, expiresIn: 600 });
@@ -358,6 +333,42 @@ export function buildRouter() {
   });
 
   return router;
+}
+
+async function resolveAuthenticatedIdentity(req) {
+  const authHeader = req.headers.authorization || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (match) {
+    try {
+      const decoded = await getAuth().verifyIdToken(match[1], true);
+      if (!decoded.uid || !/^[A-Za-z0-9_-]{1,64}$/.test(decoded.uid)) {
+        return { status: 401, error: 'Unauthorized' };
+      }
+      return { backendUserId: await getScreenshotPublicUserId(decoded.uid) };
+    } catch (_) {
+      return { status: 401, error: 'Unauthorized' };
+    }
+  }
+
+  if (!req.apiKeyAuthenticated) {
+    if (process.env.APP_ENV !== 'development' || process.env.UPLOADER_ALLOW_NO_KEY !== 'true') {
+      return { status: 401, error: 'Unauthorized' };
+    }
+  }
+  const callerId = req.headers['x-backend-user-id'];
+  if (typeof callerId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(callerId)) {
+    return { status: 400, error: 'Invalid backend user id' };
+  }
+  return { backendUserId: callerId };
+}
+
+function isValidDate(value) {
+  const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(value);
+  if (!match) return false;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return date.getUTCFullYear() === Number(match[1])
+    && date.getUTCMonth() === Number(match[2]) - 1
+    && date.getUTCDate() === Number(match[3]);
 }
 
 function serializeUser(user) {

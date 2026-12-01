@@ -42,3 +42,4 @@ admin/.env
 .fvm/
 .flutter-plugins-dependencies
 .fvmrc
+/server/dist

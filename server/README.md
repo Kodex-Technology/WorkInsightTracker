@@ -1,42 +1,33 @@
-# Witrack Admin API
+# Uploader API
 
-Trusted Firebase Admin SDK server for privileged auth operations.
+This Express API runs only on `127.0.0.1` and serves signed S3 screenshot URLs plus the Witrack admin API.
+
+Copy `server/.env.example` to `server/.env` for local development. Production environment variables must be supplied by PM2 or `/var/www/html/uploader/shared/.env` through `ENV_FILE`. Never put AWS values in the root `.env`, Flutter dart defines, or `lib/`.
 
 ```bash
-# Copy .env.example to .env. Configure AWS credentials here (server-side only),
-# plus FIREBASE_PROJECT_ID, GOOGLE_APPLICATION_CREDENTIALS, PORT, and
-# ADMIN_PORTAL_ORIGIN as needed.
 npm ci
-npm start
 npm test
-node scripts/bootstrap_admins.mjs --env=development
+npm start
 ```
 
-To verify the AWS credentials in the repository-root `.env` can upload to S3,
-run this opt-in live test from `server/`:
+All `/api/v1/*` signing routes require `x-api-key: <key>`. `UPLOADER_API_KEYS` is a comma-separated list of active keys for rotation overlap. Production startup fails closed when it is empty. In development, the no-key bypass is allowed only when `UPLOADER_ALLOW_NO_KEY=true`.
 
-```bash
-npm run test:s3-upload
+API keys in a distributed desktop app can be extracted. Treat this API-key layer as a caller allowlist, not a secret-trust boundary. The PHP backend should call this uploader with the key; the Flutter app should call the PHP backend and not ship the key.
+
+CORS uses `CORS_ALLOWED_ORIGINS`; missing browser Origin is allowed for desktop/non-browser clients. `ADMIN_PORTAL_ORIGIN` is used by the existing admin web application.
+
+## AWS IAM
+
+Create a dedicated AWS identity with only:
+
+```text
+s3:PutObject and s3:GetObject on arn:aws:s3:::<bucket>/users/*
 ```
 
-It uploads `../demo-images/icon.png` as `demo-images/icon.png` in the configured
-bucket (overwriting that key if it already exists). It prints AWS error details
-without printing credentials. The key must be permitted by the AWS identity's
-`s3:PutObject` policy.
+The AWS key that was previously present in the repository-root `.env` must be rotated because it was compiled through `--dart-define-from-file` and appeared in git history.
 
-To upload `server/test.txt` with curl's AWS Signature V4 support instead:
+## Deployment
 
-```bash
-npm run test:s3-curl-upload
-```
+Use `make help`, `make build`, `make deploy`, `make rollback`, `make push-env`, `make logs`, and `make status` from `server/`. `make push-env` is explicit and never runs as part of deploy.
 
-This writes `test-uploads/test.txt` and uses a short-lived, owner-only
-temporary curl config so the credentials are not included in curl's arguments
-or printed in logs.
-
-Listens on `http://127.0.0.1:8787` by default. The desktop app's
-`S3_SIGNING_API_BASE_URL` points to this service because its Laravel
-`API_BASE_URL` is a separate server. `/api/health` reports whether the S3
-environment is configured without returning credential values. AWS keys must
-live in this server's `.env` or service environment, never in a desktop build.
-Cloud Functions / Hosting deploy is **pending Blaze approval**.
+The production `.env` is `/var/www/html/uploader/shared/.env` with mode `600` and is never removed or overwritten by deploy.

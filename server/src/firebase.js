@@ -20,7 +20,7 @@ export function initFirebase() {
           projectId,
         });
       } else {
-        admin.initializeApp({ projectId });
+        throw new Error('GOOGLE_APPLICATION_CREDENTIALS file is missing');
       }
     } else if (process.env.FIREBASE_AUTH_EMULATOR_HOST) {
       admin.initializeApp({ projectId });
