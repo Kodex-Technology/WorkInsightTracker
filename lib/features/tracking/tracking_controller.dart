@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:witrack/data/auth/auth_models.dart';
+import 'package:witrack/data/database/app_database.dart';
 import 'package:witrack/data/providers.dart';
 import 'package:witrack/data/screenshots/screenshot_store.dart';
+import 'package:witrack/data/tracking/tracker_api_controller.dart';
 import 'package:witrack/data/settings/settings_repository.dart';
 import 'package:witrack/domain/tracking/session_clock.dart';
 import 'package:witrack/domain/tracking/tracking_state.dart';
@@ -112,7 +115,16 @@ class TrackingController extends Notifier<TrackingUiState> {
   Timer? _uiTicker;
   Timer? _consoleSummaryTimer;
   Timer? _policyRefreshTimer;
+  Timer? _uploadRetryTimer;
   bool _intervalBusy = false;
+  bool _uploadProcessBusy = false;
+  bool _uploadsPausedForAuth = false;
+  bool _uploadUnauthorizedLogged = false;
+  bool _signedOutAfterUnauthorized = false;
+  String? _pausedUploaderToken;
+  final Set<String> _activeUploadIds = {};
+  final Map<String, int> _uploadRetryCounts = {};
+  final Map<String, DateTime> _uploadRetryAt = {};
   DateTime? _pendingIntervalAt;
   String? _sessionId;
   String? _attendanceSessionId;
@@ -127,6 +139,26 @@ class TrackingController extends Notifier<TrackingUiState> {
   @override
   TrackingUiState build() {
     ref.onDispose(_disposeInternal);
+    ref.listen(authControllerProvider, (previous, next) {
+      final token = next.user?.token;
+      if (token?.isNotEmpty != true) {
+        if (_uploadsPausedForAuth) _signedOutAfterUnauthorized = true;
+        return;
+      }
+      if (!_uploadsPausedForAuth ||
+          token != _pausedUploaderToken ||
+          _signedOutAfterUnauthorized) {
+        _uploadsPausedForAuth = false;
+        _uploadUnauthorizedLogged = false;
+        _signedOutAfterUnauthorized = false;
+        _pausedUploaderToken = null;
+        unawaited(_processPendingUploads(force: true));
+      }
+    });
+    _uploadRetryTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => unawaited(_processPendingUploads()),
+    );
     _subs.addAll([
       _engine.statusEvents.listen(_onStatus),
       _engine.activitySamples.listen(_onSample),
@@ -143,6 +175,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       autoPauseOnIdle: _settings.autoPauseOnIdle,
     );
     final user = ref.read(authControllerProvider).user;
+    unawaited(_processPendingUploads(force: true));
     if (user != null) {
       final today = await ref
           .read(sessionRepositoryProvider)
@@ -843,7 +876,6 @@ class TrackingController extends Notifier<TrackingUiState> {
           height: image.height,
           pngBytes: image.pngBytes,
           isTestCapture: isTest,
-          persistImage: false,
           metadata: {
             'source': isTest ? 'test_capture' : 'interval',
             if (state.projectName != null) 'projectName': state.projectName,
@@ -852,41 +884,11 @@ class TrackingController extends Notifier<TrackingUiState> {
           },
         );
         final authUser = ref.read(authControllerProvider).user;
+        await store.updateUploadStatus(id: row.id, status: 'pending');
         if (authUser != null) {
-          try {
-            final upload = await ref
-                .read(trackerApiControllerProvider)
-                .uploadScreenshotToS3(
-                  user: authUser,
-                  screenshotId: row.id,
-                  sessionId: sessionId,
-                  takenAt: row.takenAt,
-                  takenDay:
-                      row.takenDay ??
-                      ScreenshotStore.dayKey(row.takenAt.toLocal()),
-                  pngBytes: image.pngBytes,
-                  displayIndex: row.displayIndex,
-                );
-            if (upload != null) {
-              await store.updateUploadStatus(
-                id: row.id,
-                status: 'uploaded',
-                s3ObjectKey: upload.objectKey,
-                s3Url: upload.downloadUrl,
-                uploadedAt: DateTime.now().toUtc(),
-              );
-            }
-          } catch (apiError) {
-            // ignore: avoid_print
-            print(
-              '[witrack.screenshots] Direct S3 upload failed ${row.id}: $apiError',
-            );
-            developer.log(
-              'Direct S3 screenshot upload failed: $apiError',
-              name: 'witrack.screenshots',
-            );
-            await store.updateUploadStatus(id: row.id, status: 'failed');
-          }
+          unawaited(
+            _uploadScreenshotRow(row, authUser, pngBytes: image.pngBytes),
+          );
         }
         last = row.takenAt;
       }
@@ -908,6 +910,129 @@ class TrackingController extends Notifier<TrackingUiState> {
       }
     } catch (e) {
       state = state.copyWith(errorMessage: 'Screenshot failed: $e');
+    }
+  }
+
+  Future<void> _processPendingUploads({bool force = false}) async {
+    if (_uploadProcessBusy || _uploadsPausedForAuth) return;
+    final user = ref.read(authControllerProvider).user;
+    if (user?.token?.isNotEmpty != true) return;
+    _uploadProcessBusy = true;
+    try {
+      final rows = await ref.read(screenshotStoreProvider).getPendingUploads();
+      final now = DateTime.now();
+      for (final row in rows) {
+        if (_uploadsPausedForAuth) break;
+        if (_activeUploadIds.contains(row.id)) continue;
+        final retryAt = _uploadRetryAt[row.id];
+        if (!force && retryAt != null && retryAt.isAfter(now)) continue;
+        await _uploadScreenshotRow(row, user!);
+      }
+    } finally {
+      _uploadProcessBusy = false;
+    }
+  }
+
+  Future<void> _uploadScreenshotRow(
+    Screenshot row,
+    AuthUser user, {
+    Uint8List? pngBytes,
+  }) async {
+    final api = ref.read(trackerApiControllerProvider);
+    if (_uploadsPausedForAuth) return;
+    if (user.token?.isNotEmpty != true) {
+      await api.uploadScreenshotToS3(
+        user: user,
+        screenshotId: row.id,
+        sessionId: row.sessionId,
+        takenAt: row.takenAt,
+        takenDay: row.takenDay ?? ScreenshotStore.dayKey(row.takenAt.toLocal()),
+        pngBytes: pngBytes ?? Uint8List(0),
+        displayIndex: row.displayIndex,
+      );
+      return;
+    }
+    if (!_activeUploadIds.add(row.id)) return;
+    final store = ref.read(screenshotStoreProvider);
+    var objectKey = row.s3ObjectKey;
+    try {
+      if (objectKey == null || objectKey.isEmpty) {
+        final bytes = pngBytes ?? await store.readDecrypted(row);
+        if (bytes == null) {
+          throw StateError('Local screenshot file is unavailable.');
+        }
+        final upload = await api.uploadScreenshotToS3(
+          user: user,
+          screenshotId: row.id,
+          sessionId: row.sessionId,
+          takenAt: row.takenAt,
+          takenDay:
+              row.takenDay ?? ScreenshotStore.dayKey(row.takenAt.toLocal()),
+          pngBytes: bytes,
+          displayIndex: row.displayIndex,
+          onObjectUploaded: (key) async {
+            objectKey = key;
+            await store.updateUploadStatus(
+              id: row.id,
+              status: 'pending',
+              s3ObjectKey: key,
+            );
+          },
+        );
+        if (upload == null) return;
+        objectKey = upload.objectKey;
+      } else {
+        await api.saveScreenshotMetadata(
+          user: user,
+          screenshotId: row.id,
+          sessionId: row.sessionId,
+          takenAt: row.takenAt,
+          objectKey: objectKey,
+          byteSize: row.byteSize,
+          displayIndex: row.displayIndex,
+        );
+      }
+      await store.updateUploadStatus(
+        id: row.id,
+        status: 'uploaded',
+        s3ObjectKey: objectKey,
+        uploadedAt: DateTime.now().toUtc(),
+      );
+      _uploadRetryCounts.remove(row.id);
+      _uploadRetryAt.remove(row.id);
+    } on ScreenshotUploaderUnauthorizedException {
+      await store.updateUploadStatus(
+        id: row.id,
+        status: 'failed',
+        s3ObjectKey: objectKey,
+      );
+      _uploadsPausedForAuth = true;
+      _pausedUploaderToken = user.token;
+      if (!_uploadUnauthorizedLogged) {
+        _uploadUnauthorizedLogged = true;
+        developer.log(
+          'Screenshot uploads paused because the WorkInsight sign-in expired.',
+          name: 'witrack.screenshots',
+        );
+      }
+    } catch (error) {
+      await store.updateUploadStatus(
+        id: row.id,
+        status: 'failed',
+        s3ObjectKey: objectKey,
+      );
+      final attempts = (_uploadRetryCounts[row.id] ?? 0) + 1;
+      _uploadRetryCounts[row.id] = attempts;
+      final delaySeconds = (30 * (1 << (attempts - 1))).clamp(30, 900).toInt();
+      _uploadRetryAt[row.id] = DateTime.now().add(
+        Duration(seconds: delaySeconds),
+      );
+      developer.log(
+        'Screenshot upload deferred for retry: id=${row.id} (${error.runtimeType}).',
+        name: 'witrack.screenshots',
+      );
+    } finally {
+      _activeUploadIds.remove(row.id);
     }
   }
 
@@ -1049,6 +1174,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     _uiTicker?.cancel();
     _consoleSummaryTimer?.cancel();
     _policyRefreshTimer?.cancel();
+    _uploadRetryTimer?.cancel();
     _uiTicker = null;
   }
 

@@ -38,8 +38,12 @@ abstract final class AppEnv {
     for (final file in candidates) {
       if (await file.exists()) {
         _fileValues = _parse(await file.readAsLines());
-        return;
+        break;
       }
+    }
+    if (isProduction) {
+      _validateBaseUrl('API_BASE_URL', apiBaseUrl);
+      _validateBaseUrl('S3_SIGNING_API_BASE_URL', s3SigningApiBaseUrl);
     }
   }
 
@@ -82,21 +86,78 @@ abstract final class AppEnv {
     ),
   );
 
-  static String get apiBaseUrl => _value(
-    'API_BASE_URL',
-    const String.fromEnvironment(
-      'API_BASE_URL',
-      defaultValue: 'http://127.0.0.1:8787/api/',
-    ),
-  );
+  static String get apiBaseUrl {
+    final configured =
+        _fileValues['API_BASE_URL'] ??
+        const String.fromEnvironment('API_BASE_URL', defaultValue: '');
+    if (configured.isEmpty) {
+      if (isProduction) {
+        throw StateError(
+          'Production requires API_BASE_URL in .env.production or a dart define.',
+        );
+      }
+      return _validateBaseUrl(
+        'API_BASE_URL',
+        const String.fromEnvironment(
+          'API_BASE_URL',
+          defaultValue: 'http://127.0.0.1:8787/api/',
+        ),
+      );
+    }
+    return _validateBaseUrl('API_BASE_URL', configured);
+  }
 
-  static String get s3SigningApiBaseUrl => _value(
-    'S3_SIGNING_API_BASE_URL',
-    const String.fromEnvironment(
-      'S3_SIGNING_API_BASE_URL',
-      defaultValue: 'http://127.0.0.1:8787/api/',
-    ),
-  );
+  static String get s3SigningApiBaseUrl {
+    final configured =
+        _fileValues['S3_SIGNING_API_BASE_URL'] ??
+        const String.fromEnvironment(
+          'S3_SIGNING_API_BASE_URL',
+          defaultValue: '',
+        );
+    if (configured.isEmpty) {
+      if (isProduction) {
+        throw StateError(
+          'Production requires S3_SIGNING_API_BASE_URL in .env.production or a dart define.',
+        );
+      }
+      return _validateBaseUrl(
+        'S3_SIGNING_API_BASE_URL',
+        const String.fromEnvironment(
+          'S3_SIGNING_API_BASE_URL',
+          defaultValue: 'http://127.0.0.1:8787/api/',
+        ),
+      );
+    }
+    return _validateBaseUrl('S3_SIGNING_API_BASE_URL', configured);
+  }
+
+  static String _validateBaseUrl(String key, String value) {
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      throw StateError(
+        '$key must be an absolute URL without credentials, query, or fragment.',
+      );
+    }
+    final host = uri.host.toLowerCase();
+    final isLoopback =
+        host == 'localhost' ||
+        host == '::1' ||
+        host == '[::1]' ||
+        host == '127.0.0.1' ||
+        host.startsWith('127.');
+    if (uri.scheme != 'https' &&
+        !(isDevelopment && uri.scheme == 'http' && isLoopback)) {
+      throw StateError(
+        '$key must use HTTPS; HTTP is allowed only for loopback development URLs.',
+      );
+    }
+    return value.trim();
+  }
 
   static bool get enableAttendanceIntegration =>
       _value(

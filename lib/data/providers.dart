@@ -50,5 +50,7 @@ final trackingEngineProvider = Provider<TrackingEngine>((ref) {
 });
 
 final trackerApiControllerProvider = Provider<TrackerApiController>((ref) {
-  return TrackerApiController();
+  final controller = TrackerApiController();
+  ref.onDispose(controller.close);
+  return controller;
 });

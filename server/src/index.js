@@ -14,6 +14,23 @@ dotenv.config({ path: envFile, override: false });
 
 const isProduction = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
 const configuredKeys = (process.env.UPLOADER_API_KEYS || '').split(',').map((key) => key.trim()).filter(Boolean);
+if (isProduction) {
+  let laravelBaseUrl;
+  try {
+    laravelBaseUrl = new URL(process.env.LARAVEL_API_BASE_URL);
+  } catch (_) {
+    throw new Error('LARAVEL_API_BASE_URL must be configured as an HTTPS URL in production');
+  }
+  if (
+    laravelBaseUrl.protocol !== 'https:' ||
+    laravelBaseUrl.username ||
+    laravelBaseUrl.password ||
+    laravelBaseUrl.search ||
+    laravelBaseUrl.hash
+  ) {
+    throw new Error('LARAVEL_API_BASE_URL must be configured as an HTTPS URL in production');
+  }
+}
 if (configuredKeys.length === 0) {
   if (isProduction) {
     throw new Error('UPLOADER_API_KEYS is required in production');

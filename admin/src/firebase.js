@@ -20,7 +20,7 @@ function readConfig() {
 }
 
 export const adminConfig = {
-  apiBase: import.meta.env.VITE_ADMIN_API_BASE_URL || 'http://127.0.0.1:8787',
+  apiBase: import.meta.env.VITE_ADMIN_API_BASE_URL || 'https://uploader.workinsight.net',
   firebase: readConfig(),
 };
 

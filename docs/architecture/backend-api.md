@@ -155,11 +155,11 @@ Returns same shape for dashboard/calendar rebuild on another device.
 → { "uploadUrl": "https://…signed…", "id": "shot_…" }
 ```
 
-The desktop obtains a short-lived PUT URL from the local Node signing service for `users/{stable_public_user_id}/YYYY-MM-DD/{uuid}.png`, then uploads PNG bytes directly to private S3. After S3 confirms the upload, it posts `id`, `session_id`, `object_key`, and the signed GET URL to authenticated Laravel `POST /api/tracker/screenshots`. Laravel stores the user-scoped metadata and returns it from `GET /api/tracker/screenshots`; it never accepts a user ID from the client for ownership. Expired GET links are refreshed through the signer and written back with `PUT /api/tracker/screenshots/{id}/url`. AWS credentials remain on the signing service.
+The desktop calls `POST https://uploader.workinsight.net/api/v1/screenshots/meta` with the WorkInsight Bearer token and screenshot metadata. The uploader validates that token against the authenticated `GET /api/tracker/settings` endpoint on `https://demo.workinsight.net/api/`, then derives the owner from the token's `sub` claim. It returns a short-lived PUT URL, `objectKey`, and `requiredHeaders`; the desktop PUTs the PNG to S3 using exactly those headers. Laravel metadata is saved with `POST /api/tracker/screenshots/metadata` using `id`, `session_id`, `taken_at`, `display_index`, `object_key`, and `byte_size`. The object key is the durable source of truth; signed GET URLs are fetched from `GET /api/v1/screenshots/url` when needed. AWS credentials remain only on the signing service.
 
 ### `GET /v1/screenshots/url`
 
-The local Node signing service creates the signed GET URL returned to the desktop after a successful upload. The legacy Laravel screenshot listing endpoint remains available to existing backend clients but is not used by the current desktop upload flow.
+The uploader creates fresh signed GET URLs for an authenticated user's stored `object_key`. Expired Laravel or local cached URLs are not used as the source of truth; the desktop requests a new URL from this endpoint.
 
 ## Policies
 
@@ -170,8 +170,8 @@ The local Node signing service creates the signed GET URL returned to the deskto
 ### Desktop tracker events (implemented)
 
 - `POST /api/tracker/attendance` requires `auth:api` and records the authenticated user's check-in at Start and check-out at Stop.
-- `POST /api/tracker/screenshots` saves screenshot metadata after direct S3 upload; `GET /api/tracker/screenshots` returns only the authenticated user's records. `PUT /api/tracker/screenshots/{id}/url` refreshes an owned record's signed URL.
-- Automatic interval captures and manual test captures request URLs from the Node signing service, PUT PNG bytes directly to S3, then save the object key and signed GET URL in Laravel linked to the session. Drift caches the same user-scoped rows for the gallery; screenshot image bytes are not persisted on desktop.
+- `POST /api/tracker/screenshots/metadata` saves screenshot metadata after direct S3 upload; `GET /api/tracker/screenshots` returns only the authenticated user's records.
+- Automatic interval captures and manual test captures request URLs from the uploader, PUT PNG bytes directly to S3, then save the object key in Laravel linked to the session. Drift retains the encrypted local file until synchronization succeeds and retries metadata-only when an object key has already been saved.
 
 Attendance interval sync uses `POST /api/tracker/attendance` with the ScreenIO-compatible `{ id, employmentId, from, to, note, projectId }` shape at Start, each organization-configured interval, and Stop. `from` and `to` are Unix seconds; Laravel interprets them in `Asia/Karachi`, excludes Normal or removed accounts, applies shift selection, and updates check-in/check-out on the matching tracker attendance row. Start sends `to == from`; later requests update the same UUID with the current `to`.
 

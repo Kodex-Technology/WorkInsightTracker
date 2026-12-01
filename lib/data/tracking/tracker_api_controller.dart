@@ -8,11 +8,29 @@ import 'package:witrack/data/auth/auth_models.dart';
 
 /// HTTP integration for attendance and screenshots; native capture stays local.
 class TrackerApiController {
+  TrackerApiController({http.Client? client})
+    : _client = client ?? http.Client();
+
+  final http.Client _client;
+  bool _loggedMissingScreenshotToken = false;
+
+  void close() => _client.close();
+
   Map<String, String> _headers(AuthUser user) => {
     'Accept': 'application/json',
     if (user.token?.isNotEmpty == true) 'Authorization': 'Bearer ${user.token}',
     'X-Backend-User-Id': user.id,
   };
+
+  Map<String, String> _uploaderHeaders(AuthUser user) {
+    final token = user.token;
+    if (token?.isNotEmpty != true) {
+      throw StateError(
+        'A WorkInsight sign-in token is required for screenshot upload.',
+      );
+    }
+    return {'Authorization': 'Bearer $token'};
+  }
 
   Future<void> syncAttendance({
     required AuthUser user,
@@ -62,7 +80,7 @@ class TrackerApiController {
     print(
       '[witrack.attendance] POST $uri (${endedAt.isAtSameMomentAs(startedAt) ? 'check-in' : 'attendance update/check-out'})',
     );
-    final response = await http.post(
+    final response = await _client.post(
       uri,
       headers: {..._headers(user), 'Content-Type': 'application/json'},
       body: jsonEncode(payload),
@@ -94,7 +112,6 @@ class TrackerApiController {
     required String sessionId,
     required DateTime takenAt,
     required String objectKey,
-    required String s3Url,
     required int byteSize,
     required int displayIndex,
   }) async {
@@ -103,7 +120,7 @@ class TrackerApiController {
         'A portal sign-in token is required to save screenshots to Laravel.',
       );
     }
-    final response = await http.post(
+    final response = await _client.post(
       AppEnv.apiUri('tracker/screenshots/metadata'),
       headers: {..._headers(user), 'Content-Type': 'application/json'},
       body: jsonEncode({
@@ -112,13 +129,12 @@ class TrackerApiController {
         'taken_at': takenAt.toUtc().toIso8601String(),
         'display_index': displayIndex,
         'object_key': objectKey,
-        's3_url': s3Url,
         'byte_size': byteSize,
       }),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(
-        'Screenshot metadata save failed (${response.statusCode}): ${response.body}',
+        'Screenshot metadata save failed (${response.statusCode}).',
       );
     }
     final body = jsonDecode(response.body);
@@ -139,14 +155,12 @@ class TrackerApiController {
     if (from != null) query['from'] = from;
     if (to != null) query['to'] = to;
     if (sessionId != null) query['session_id'] = sessionId;
-    final response = await http.get(
+    final response = await _client.get(
       AppEnv.apiUri('tracker/screenshots').replace(queryParameters: query),
       headers: _headers(user),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception(
-        'Screenshot listing failed (${response.statusCode}): ${response.body}',
-      );
+      throw Exception('Screenshot listing failed (${response.statusCode}).');
     }
     final body = jsonDecode(response.body);
     if (body is! Map || body['data'] is! List) return const [];
@@ -162,14 +176,14 @@ class TrackerApiController {
     required String s3Url,
   }) async {
     if (user.token?.isNotEmpty != true) return;
-    final response = await http.put(
+    final response = await _client.put(
       AppEnv.apiUri('tracker/screenshots/$screenshotId/url'),
       headers: {..._headers(user), 'Content-Type': 'application/json'},
       body: jsonEncode({'s3_url': s3Url}),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(
-        'Screenshot URL refresh save failed (${response.statusCode}): ${response.body}',
+        'Screenshot URL refresh save failed (${response.statusCode}).',
       );
     }
   }
@@ -200,71 +214,55 @@ class TrackerApiController {
     required DateTime takenAt,
     required String takenDay,
     required Uint8List pngBytes,
+    Future<void> Function(String objectKey)? onObjectUploaded,
     int displayIndex = 0,
   }) async {
-    if (user.token?.isNotEmpty != true && !user.isLocalDev) {
-      // ignore: avoid_print
-      print(
-        '[witrack.screenshots] Upload skipped: signed-in user has no backend token.',
-      );
-      developer.log(
-        'S3 upload skipped: signed-in account has no backend access token.',
-        name: 'witrack.screenshots',
-      );
+    if (user.token?.isNotEmpty != true) {
+      if (!_loggedMissingScreenshotToken) {
+        _loggedMissingScreenshotToken = true;
+        developer.log(
+          'Screenshot upload skipped: sign in with a WorkInsight account to upload captures.',
+          name: 'witrack.screenshots',
+        );
+      }
       return null;
     }
 
-    final headers = _headers(user);
-    // Local development identities have no Firebase token. The local signer
-    // uses its development identity fallback for requests bound to loopback.
-    if (user.isLocalDev && user.token?.isNotEmpty != true) {
-      headers['Authorization'] = 'Bearer local-development';
-    }
     final uri = AppEnv.s3SigningApiUri('v1/screenshots/meta');
     developer.log(
       'Starting screenshot upload: id=$screenshotId endpoint=${uri.origin}${uri.path} bytes=${pngBytes.length}',
       name: 'witrack.screenshots',
     );
     try {
-      final response = await http.post(
+      final response = await _client.post(
         uri,
-        headers: {...headers, 'Content-Type': 'application/json'},
+        headers: {
+          ..._uploaderHeaders(user),
+          'Content-Type': 'application/json',
+        },
         body: jsonEncode({
           'screenshotId': screenshotId,
-          'sessionId': sessionId,
           'takenAt': takenAt.toUtc().toIso8601String(),
           'takenDay': takenDay,
           'contentType': 'image/png',
-          'backendUserId': user.id,
+          'contentLength': pngBytes.length,
         }),
-      );
-      developer.log(
-        'Signer HTTP Status: ${response.statusCode}',
-        name: 'witrack.screenshots',
-      );
-
-      developer.log(
-        'Signer Response Body: ${response.body}',
-        name: 'witrack.screenshots',
       );
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        final responseExcerpt = response.body.length > 4000
-            ? '${response.body.substring(0, 4000)}...'
-            : response.body;
-        throw Exception(
-          'S3 signing request failed (${response.statusCode}): $responseExcerpt',
-        );
+        if (response.statusCode == 401) {
+          throw const ScreenshotUploaderUnauthorizedException();
+        }
+        throw Exception('S3 signing request failed (${response.statusCode}).');
       }
       final metadata = jsonDecode(response.body);
-      developer.log('Meta Data: ${metadata}', name: 'witrack');
       if (metadata is! Map<String, dynamic>) {
         throw Exception('S3 signer returned an invalid response.');
       }
       final uploadUrl = metadata['uploadUrl']?.toString();
       final objectKey = metadata['objectKey']?.toString();
       final requiredHeaders = metadata['requiredHeaders'];
-      var downloadUrl = metadata['downloadUrl']?.toString();
+      final downloadUrl = metadata['downloadUrl']?.toString();
       if (uploadUrl == null ||
           uploadUrl.isEmpty ||
           objectKey == null ||
@@ -272,40 +270,33 @@ class TrackerApiController {
         throw Exception('S3 signer returned no upload URL or object key.');
       }
 
-      final uploadResponse = await http.put(
+      if (requiredHeaders is! Map) {
+        throw Exception('S3 signer returned no required upload headers.');
+      }
+      final uploadResponse = await _client.put(
         Uri.parse(uploadUrl),
-        headers: requiredHeaders is Map
-            ? requiredHeaders.map((key, value) => MapEntry('$key', '$value'))
-            : const {'Content-Type': 'image/png'},
+        headers: requiredHeaders.map(
+          (key, value) => MapEntry('$key', '$value'),
+        ),
         body: pngBytes,
       );
       if (uploadResponse.statusCode < 200 || uploadResponse.statusCode >= 300) {
         throw Exception(
-          'Direct S3 upload failed (${uploadResponse.statusCode}): '
-          '${uploadResponse.body}',
+          'Direct S3 upload failed (${uploadResponse.statusCode}).',
         );
       }
 
-      // Older signer processes return only the PUT URL. Keep that deployed
-      // response shape working while newer servers also return downloadUrl.
-      if (downloadUrl == null || downloadUrl.isEmpty) {
-        downloadUrl = await getScreenshotUrl(user: user, objectKey: objectKey);
-      }
+      await onObjectUploaded?.call(objectKey);
 
-      // Persist the S3 URL and session association in Laravel. The gallery
-      // reads this authenticated, user-scoped record list and caches it in Drift.
-      if (user.token?.isNotEmpty == true) {
-        await saveScreenshotMetadata(
-          user: user,
-          screenshotId: screenshotId,
-          sessionId: sessionId,
-          takenAt: takenAt,
-          objectKey: objectKey,
-          s3Url: downloadUrl,
-          byteSize: pngBytes.length,
-          displayIndex: displayIndex,
-        );
-      }
+      await saveScreenshotMetadata(
+        user: user,
+        screenshotId: screenshotId,
+        sessionId: sessionId,
+        takenAt: takenAt,
+        objectKey: objectKey,
+        byteSize: pngBytes.length,
+        displayIndex: displayIndex,
+      );
 
       developer.log(
         'Screenshot upload succeeded: id=$screenshotId objectKey=$objectKey',
@@ -315,12 +306,10 @@ class TrackerApiController {
         objectKey: objectKey,
         downloadUrl: downloadUrl,
       );
-    } catch (error, stackTrace) {
+    } catch (error) {
       developer.log(
-        'Screenshot upload failed: id=$screenshotId endpoint=${uri.origin}${uri.path}: $error',
+        'Screenshot upload failed: id=$screenshotId (${error.runtimeType}).',
         name: 'witrack.screenshots',
-        error: error,
-        stackTrace: stackTrace,
       );
       rethrow;
     }
@@ -346,11 +335,9 @@ class TrackerApiController {
     do {
       final listingUri = AppEnv.apiUri('tracker/screenshots')
           .replace(queryParameters: {...query, 'page': '$page'});
-      final response = await http.get(listingUri, headers: _headers(user));
+      final response = await _client.get(listingUri, headers: _headers(user));
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw Exception(
-          'Screenshot listing failed (${response.statusCode}): ${response.body}',
-        );
+        throw Exception('Screenshot listing failed (${response.statusCode}).');
       }
       final body = jsonDecode(response.body);
       if (body is! Map<String, dynamic> || body['data'] is! List) return rows;
@@ -366,7 +353,7 @@ class TrackerApiController {
   }
 
   Future<Uint8List?> fetchScreenshotBytes(String url) async {
-    final response = await http.get(Uri.parse(url));
+    final response = await _client.get(Uri.parse(url));
     if (response.statusCode < 200 || response.statusCode >= 300) return null;
     return response.bodyBytes;
   }
@@ -377,7 +364,7 @@ class TrackerApiController {
   }) async {
     final uri = AppEnv.s3SigningApiUri('v1/screenshots/url')
         .replace(queryParameters: {'objectKey': objectKey});
-    final response = await http.get(uri, headers: _headers(user));
+    final response = await _client.get(uri, headers: _uploaderHeaders(user));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('S3 link refresh failed (${response.statusCode}).');
     }
@@ -395,5 +382,9 @@ class ScreenshotS3UploadResult {
   });
 
   final String objectKey;
-  final String downloadUrl;
+  final String? downloadUrl;
+}
+
+class ScreenshotUploaderUnauthorizedException implements Exception {
+  const ScreenshotUploaderUnauthorizedException();
 }

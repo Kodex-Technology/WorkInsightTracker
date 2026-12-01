@@ -8,11 +8,10 @@ import {
   isAdminRole,
 } from './roles.js';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { requireAuth, requireAdmin, requireApiKey } from './auth_middleware.js';
+import { requireAuth, requireAdmin, requireUploaderAuth } from './auth_middleware.js';
 import { generateScreenshotDownloadUrl, generateScreenshotPresignedUrl } from './s3.js';
-import { getScreenshotPublicUserId } from './screenshot_user_ids.js';
 
-export function buildRouter() {
+export function buildRouter({ fetchImpl } = {}) {
   const router = Router();
 
   router.get('/health', (_req, res) => {
@@ -234,22 +233,30 @@ export function buildRouter() {
     }
   });
 
-  const signingKeyLimiter = rateLimit({
+  const signingIpLimiter = rateLimit({
     windowMs: 60_000,
     limit: 60,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
-    keyGenerator: (req) => req.apiKeyHash ? `key:${req.apiKeyHash}` : `ip:${ipKeyGenerator(req.ip)}`,
+    keyGenerator: (req) => `ip:${ipKeyGenerator(req.ip)}`,
     message: { error: 'Too many requests' },
   });
-  router.use('/v1', requireApiKey, signingKeyLimiter);
+  const signingUserLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 60,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: (req) => `user:${req.uploaderUserId}`,
+    message: { error: 'Too many requests' },
+  });
+  router.use('/v1', signingIpLimiter, requireUploaderAuth({ fetchImpl }), signingUserLimiter);
 
   // Non-admin clients cannot hit privileged routes — explicit 403 probe helper for tests.
   router.post('/v1/screenshots/meta', async (req, res, next) => {
     try {
-      const identity = await resolveAuthenticatedIdentity(req);
-      if (identity.status) return res.status(identity.status).json({ error: identity.error });
-      const backendUserId = identity.backendUserId;
+      const backendUserId = req.uploaderIdentityType === 'laravel'
+        ? `u${req.uploaderUserId}`
+        : req.uploaderUserId;
 
       const { screenshotId, takenAt, takenDay } = req.body || {};
       if (!screenshotId || typeof screenshotId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(screenshotId)) {
@@ -309,13 +316,14 @@ export function buildRouter() {
 
   router.get('/v1/screenshots/url', async (req, res, next) => {
     try {
-      const identity = await resolveAuthenticatedIdentity(req);
-      if (identity.status) return res.status(identity.status).json({ error: identity.error });
       const objectKey = req.query.objectKey;
       if (typeof objectKey !== 'string' || objectKey.includes('..')) {
         return res.status(400).json({ error: 'Invalid objectKey' });
       }
-      if (!objectKey.startsWith(`users/${identity.backendUserId}/`)) {
+      const folderId = req.uploaderIdentityType === 'laravel'
+        ? `u${req.uploaderUserId}`
+        : req.uploaderUserId;
+      if (!objectKey.startsWith(`users/${folderId}/`)) {
         return res.status(403).json({ error: 'Screenshot does not belong to this user' });
       }
       const url = await generateScreenshotDownloadUrl({ objectKey, expiresIn: 600 });
@@ -333,33 +341,6 @@ export function buildRouter() {
   });
 
   return router;
-}
-
-async function resolveAuthenticatedIdentity(req) {
-  const authHeader = req.headers.authorization || '';
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  if (match) {
-    try {
-      const decoded = await getAuth().verifyIdToken(match[1], true);
-      if (!decoded.uid || !/^[A-Za-z0-9_-]{1,64}$/.test(decoded.uid)) {
-        return { status: 401, error: 'Unauthorized' };
-      }
-      return { backendUserId: await getScreenshotPublicUserId(decoded.uid) };
-    } catch (_) {
-      return { status: 401, error: 'Unauthorized' };
-    }
-  }
-
-  if (!req.apiKeyAuthenticated) {
-    if (process.env.APP_ENV !== 'development' || process.env.UPLOADER_ALLOW_NO_KEY !== 'true') {
-      return { status: 401, error: 'Unauthorized' };
-    }
-  }
-  const callerId = req.headers['x-backend-user-id'];
-  if (typeof callerId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(callerId)) {
-    return { status: 400, error: 'Invalid backend user id' };
-  }
-  return { backendUserId: callerId };
 }
 
 function isValidDate(value) {

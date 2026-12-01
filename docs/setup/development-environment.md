@@ -15,7 +15,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-Set `API_BASE_URL` in `.env` to the Laravel API server. Production builds use `.env.production`; see [windows-build.md](windows-build.md).
+`.env.example` points `API_BASE_URL` to the WorkInsight Demo API (`https://demo.workinsight.net/api/`) and `S3_SIGNING_API_BASE_URL` to the screenshot uploader (`https://uploader.workinsight.net/api/`). Local HTTP loopback defaults are used only when a development URL is not configured. Production builds use `.env.production`; see [windows-build.md](windows-build.md).
 
 On macOS, use `make run-mac` to pass `.env` to the sandboxed app. These values are embedded in the build, so do not put secrets in `.env`. Fully restart the app after changes; hot reload does not update build-time values.
 
