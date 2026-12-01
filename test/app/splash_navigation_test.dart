@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:witrack/app/router.dart';
 import 'package:witrack/app/witrack_app.dart';
 import 'package:witrack/core/constants/app_constants.dart';
+import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/data/database/app_database.dart';
 import 'package:witrack/data/providers.dart';
 import 'package:witrack/data/settings/settings_repository.dart';
@@ -18,6 +19,17 @@ class _LoadingAuthController extends AuthController {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    await AppEnv.initialize(
+      overrides: {
+        'APP_ENV': 'development',
+        'API_BASE_URL':
+            'https://dev.kodextech.com/WorkInsight-Backend-PHP/api/',
+        'S3_SIGNING_API_BASE_URL': 'https://uploader.workinsight.net/api/',
+      },
+      loadFiles: false,
+    );
+  });
 
   testWidgets('splash reaches login when signed out', (tester) async {
     SharedPreferences.setMockInitialValues({});

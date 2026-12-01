@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -35,11 +36,15 @@ class ScreenshotFilter {
 }
 
 class ScreenshotStore {
-  ScreenshotStore(this._db, {FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+  ScreenshotStore(
+    this._db, {
+    FlutterSecureStorage? storage,
+    this._supportDirectoryProvider,
+  }) : _storage = storage ?? const FlutterSecureStorage();
 
   final AppDatabase _db;
   final FlutterSecureStorage _storage;
+  final Future<Directory> Function()? _supportDirectoryProvider;
   final _uuid = const Uuid();
 
   static const _secureKeyName = 'witrack.screenshot.aes';
@@ -48,11 +53,14 @@ class ScreenshotStore {
 
   enc.Key? _cachedKey;
   Future<enc.Key>? _keyLoad;
+  bool _loggedSecureStorageFallback = false;
 
   static String dayKey(DateTime localTime) => _dayFormat.format(localTime);
 
   Future<Directory> _dir() async {
-    final root = await getApplicationSupportDirectory();
+    final root =
+        await (_supportDirectoryProvider?.call() ??
+            getApplicationSupportDirectory());
     final dir = Directory(p.join(root.path, 'screenshots'));
     if (!await dir.exists()) {
       await dir.create(recursive: true);
@@ -97,20 +105,20 @@ class ScreenshotStore {
       final raw = (await candidate.readAsString()).trim();
       if (raw.isEmpty) continue;
       await file.writeAsString(raw, flush: true);
-      await _storage.write(key: _secureKeyName, value: raw);
+      await _mirrorKeyToSecureStorage(raw);
       return enc.Key.fromBase64(raw);
     }
 
     if (await file.exists()) {
       final raw = (await file.readAsString()).trim();
       if (raw.isNotEmpty) {
-        await _storage.write(key: _secureKeyName, value: raw);
+        await _mirrorKeyToSecureStorage(raw);
         return enc.Key.fromBase64(raw);
       }
     }
 
-    // 2) Flutter secure storage for the *current* support path.
-    final fromSecure = await _storage.read(key: _secureKeyName);
+    // Secure storage is preferred, but can be unavailable in desktop builds.
+    final fromSecure = await _readKeyFromSecureStorage();
     if (fromSecure != null && fromSecure.isNotEmpty) {
       await file.writeAsString(fromSecure, flush: true);
       return enc.Key.fromBase64(fromSecure);
@@ -119,8 +127,34 @@ class ScreenshotStore {
     // 3) Create once — never race-regenerate (single-flight via _keyLoad).
     final key = enc.Key.fromSecureRandom(32);
     await file.writeAsString(key.base64, flush: true);
-    await _storage.write(key: _secureKeyName, value: key.base64);
+    await _mirrorKeyToSecureStorage(key.base64);
     return key;
+  }
+
+  Future<String?> _readKeyFromSecureStorage() async {
+    try {
+      return await _storage.read(key: _secureKeyName);
+    } catch (_) {
+      _logSecureStorageFallback();
+      return null;
+    }
+  }
+
+  Future<void> _mirrorKeyToSecureStorage(String value) async {
+    try {
+      await _storage.write(key: _secureKeyName, value: value);
+    } catch (_) {
+      _logSecureStorageFallback();
+    }
+  }
+
+  void _logSecureStorageFallback() {
+    if (_loggedSecureStorageFallback) return;
+    _loggedSecureStorageFallback = true;
+    developer.log(
+      'Screenshot key secure storage is unavailable; using the stable key in the app support directory.',
+      name: 'witrack.screenshots',
+    );
   }
 
   enc.Encrypter _encrypter(enc.Key key, {required String mode}) {
@@ -390,7 +424,8 @@ class ScreenshotStore {
                 (t.uploadStatus.isNull() |
                     t.uploadStatus.equals('pending') |
                     t.uploadStatus.equals('failed')) &
-                t.filePath.isNotValue(''),
+                t.filePath.isNotValue('') &
+                t.uploadedAt.isNull(),
           )
           ..orderBy([(t) => OrderingTerm.desc(t.takenAt)])
           ..limit(100))

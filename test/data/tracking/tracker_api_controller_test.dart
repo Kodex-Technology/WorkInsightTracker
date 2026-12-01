@@ -5,9 +5,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:witrack/data/auth/auth_models.dart';
+import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/data/tracking/tracker_api_controller.dart';
 
 void main() {
+  setUpAll(() async {
+    await AppEnv.initialize(
+      overrides: {
+        'APP_ENV': 'development',
+        'API_BASE_URL':
+            'https://dev.kodextech.com/WorkInsight-Backend-PHP/api/',
+        'S3_SIGNING_API_BASE_URL': 'https://uploader.workinsight.net/api/',
+      },
+      loadFiles: false,
+    );
+  });
+
   const user = AuthUser(
     id: 'portal-user',
     email: 'user@example.test',

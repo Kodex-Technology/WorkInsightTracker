@@ -254,7 +254,7 @@ export function buildRouter({ fetchImpl } = {}) {
   // Non-admin clients cannot hit privileged routes — explicit 403 probe helper for tests.
   router.post('/v1/screenshots/meta', async (req, res, next) => {
     try {
-      const backendUserId = req.uploaderIdentityType === 'laravel'
+      const backendUserId = req.uploaderIdentityType === 'php-api'
         ? `u${req.uploaderUserId}`
         : req.uploaderUserId;
 
@@ -320,7 +320,7 @@ export function buildRouter({ fetchImpl } = {}) {
       if (typeof objectKey !== 'string' || objectKey.includes('..')) {
         return res.status(400).json({ error: 'Invalid objectKey' });
       }
-      const folderId = req.uploaderIdentityType === 'laravel'
+      const folderId = req.uploaderIdentityType === 'php-api'
         ? `u${req.uploaderUserId}`
         : req.uploaderUserId;
       if (!objectKey.startsWith(`users/${folderId}/`)) {

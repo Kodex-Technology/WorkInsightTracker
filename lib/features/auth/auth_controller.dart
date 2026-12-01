@@ -84,13 +84,25 @@ class AuthController extends Notifier<AuthState> {
   Future<void> signInWithPortal() async {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
+      final endpoint = AppEnv.apiUri('tracker/generate-token');
       final response = await http.post(
-        AppEnv.apiUri('tracker/generate-token'),
-        headers: {'Content-Type': 'application/json'},
+        endpoint,
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
       );
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        final decoded = jsonDecode(response.body);
+        final dynamic decoded;
+        try {
+          decoded = jsonDecode(response.body);
+        } on FormatException {
+          throw Exception(
+            'Portal login received a non-JSON response from ${endpoint.origin}. '
+            'API_BASE_URL must point to the WorkInsight PHP API, not its website.',
+          );
+        }
         if (decoded is! Map<String, dynamic>) {
           throw Exception('The portal returned an invalid response.');
         }
@@ -106,9 +118,7 @@ class AuthController extends Notifier<AuthState> {
               'The portal returned an invalid login URL. Check the server portal URL configuration.',
             );
           }
-          debugPrint(
-            'Portal redirect URL from server: ${_redactUrl(uri)}',
-          );
+          debugPrint('Portal redirect URL from server: ${_redactUrl(uri)}');
           if ((uri.scheme != 'https' && uri.scheme != 'http') ||
               uri.host.isEmpty) {
             throw Exception(
@@ -139,10 +149,7 @@ class AuthController extends Notifier<AuthState> {
         '(code: ${error.code}): ${error.message}',
       );
       debugPrintStack(stackTrace: stackTrace);
-      state = AuthState(
-        isLoading: false,
-        error: _browserUnavailableMessage,
-      );
+      state = AuthState(isLoading: false, error: _browserUnavailableMessage);
     } catch (e) {
       state = AuthState(isLoading: false, error: _cleanErrorMessage(e));
     }
@@ -168,10 +175,7 @@ class AuthController extends Notifier<AuthState> {
       final msg = callback.message?.trim().isNotEmpty == true
           ? callback.message!.trim()
           : 'You cancelled the tracker authentication.';
-      state = state.copyWith(
-        isLoading: false,
-        error: msg,
-      );
+      state = state.copyWith(isLoading: false, error: msg);
       return;
     }
 
@@ -179,10 +183,7 @@ class AuthController extends Notifier<AuthState> {
       final msg = callback.message?.trim().isNotEmpty == true
           ? callback.message!.trim()
           : 'Authentication token is missing.';
-      state = state.copyWith(
-        isLoading: false,
-        error: msg,
-      );
+      state = state.copyWith(isLoading: false, error: msg);
       return;
     }
 
@@ -231,10 +232,7 @@ class AuthController extends Notifier<AuthState> {
         throw Exception('User role type is missing.');
       }
 
-      final user = await _repo.signInWithPortalToken(
-        token,
-        userData: userData,
-      );
+      final user = await _repo.signInWithPortalToken(token, userData: userData);
       state = AuthState(user: user, isLoading: false);
     } catch (e, stackTrace) {
       debugPrint('Portal token authentication failed: $e');
@@ -268,7 +266,8 @@ class AuthController extends Notifier<AuthState> {
       return;
     }
 
-    final hasToken = receivedToken != null &&
+    final hasToken =
+        receivedToken != null &&
         receivedToken.isNotEmpty &&
         receivedToken != 'null' &&
         receivedToken != 'undefined';
@@ -285,7 +284,8 @@ class AuthController extends Notifier<AuthState> {
     }
 
     final user = loggedInUser ?? state.user;
-    final displayRole = user?.rawRoleType ??
+    final displayRole =
+        user?.rawRoleType ??
         roleType?.trim() ??
         (user?.role == AuthRole.admin ? 'Admin' : 'User');
 
@@ -293,9 +293,11 @@ class AuthController extends Notifier<AuthState> {
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: Text(hasToken && user != null
-              ? 'Login Successfully!'
-              : 'Login Callback Error'),
+          title: Text(
+            hasToken && user != null
+                ? 'Login Successfully!'
+                : 'Login Callback Error',
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

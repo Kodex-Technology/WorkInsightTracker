@@ -7,7 +7,7 @@ flutter run -d windows
 flutter build windows --dart-define=APP_ENV=production
 ```
 
-Development reads `.env` from the project directory. Production builds read `.env.production` beside the executable; the Windows bundle step copies that file next to the app. `API_BASE_URL` is `https://demo.workinsight.net/api/`; `S3_SIGNING_API_BASE_URL` is `https://uploader.workinsight.net/api/`. Production startup requires both URLs and rejects non-HTTPS values.
+Development reads `.env` from the project directory. Production builds read `.env.production` beside the executable; the Windows bundle step copies that file next to the app. `API_BASE_URL` is `https://dev.kodextech.com/WorkInsight-Backend-PHP/api/`; `S3_SIGNING_API_BASE_URL` is `https://uploader.workinsight.net/api/`. Production startup requires both URLs and rejects non-HTTPS values.
 
 To change servers after packaging, edit `.env.production` next to `witrack.exe` and restart the app.
 

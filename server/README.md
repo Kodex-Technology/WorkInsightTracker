@@ -10,7 +10,7 @@ npm test
 npm start
 ```
 
-`LARAVEL_API_BASE_URL` must be set to the Demo API base (for example `https://demo.workinsight.net/api/`); production requires HTTPS. `/api/v1/*` accepts either a valid `x-api-key` for existing server-to-server callers or a WorkInsight `Authorization: Bearer <token>`. Bearer tokens are checked with `GET tracker/settings` against this configured base URL, with redirects disabled and a five-second timeout. Successful token validation is cached in memory for up to 60 seconds by token hash. Screenshot paths are scoped to `users/u<sub>/...`, where `sub` comes from the Laravel-validated token. API-key callers continue using a regex-validated `x-backend-user-id`.
+`API_BASE_URL` must match the same WorkInsight PHP API base used by the desktop app (for example `https://dev.kodextech.com/WorkInsight-Backend-PHP/api/`); production requires HTTPS. The uploader validates user tokens only against `GET tracker/settings` on this base, with redirects disabled and a five-second timeout. It does not call any other PHP API endpoint. Successful token validation is cached in memory for up to 60 seconds by token hash. Screenshot paths are scoped to `users/u<sub>/...`, where `sub` comes from the validated API token. API-key callers continue using a regex-validated `x-backend-user-id`.
 
 `UPLOADER_API_KEYS` remains a comma-separated list of active server-to-server keys for rotation overlap. Production startup fails closed when it is empty. There is no unauthenticated signing bypass.
 

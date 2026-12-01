@@ -70,11 +70,12 @@ final screenshotsProvider = StreamProvider<List<Screenshot>>((ref) async* {
     try {
       final remote = await ref
           .read(trackerApiControllerProvider)
-          .listLaravelScreenshots(user: user);
+          .listScreenshots(user: user);
       for (final row in remote) {
         final id = row['id']?.toString();
         final sessionId = row['session_id']?.toString();
-        final objectKey = row['s3_object_key']?.toString();
+        final objectKey =
+            row['object_key']?.toString() ?? row['s3_object_key']?.toString();
         var url = row['url']?.toString();
         final takenAt = DateTime.tryParse(row['taken_at']?.toString() ?? '');
         if (id == null ||
@@ -90,11 +91,7 @@ final screenshotsProvider = StreamProvider<List<Screenshot>>((ref) async* {
               .getScreenshotUrl(user: user, objectKey: objectKey);
           await ref
               .read(trackerApiControllerProvider)
-              .updateLaravelScreenshotUrl(
-                user: user,
-                screenshotId: id,
-                s3Url: url,
-              );
+              .updateScreenshotUrl(user: user, screenshotId: id, s3Url: url);
         }
         await store.upsertRemoteScreenshot(
           id: id,
@@ -193,11 +190,7 @@ final remoteScreenshotBytesProvider =
             );
         await ref
             .read(trackerApiControllerProvider)
-            .updateLaravelScreenshotUrl(
-              user: user,
-              screenshotId: row.id,
-              s3Url: url,
-            );
+            .updateScreenshotUrl(user: user, screenshotId: row.id, s3Url: url);
       }
       return ref.read(trackerApiControllerProvider).fetchScreenshotBytes(url);
     });

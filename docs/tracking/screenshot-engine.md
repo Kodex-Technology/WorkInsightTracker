@@ -15,13 +15,15 @@
 
 ## Storage
 
-- Request short-lived S3 PUT and GET URLs together from the local Node signing service, then upload PNG bytes directly to private S3; do not call the Laravel upload API.
-- S3 object key: `users/{user_id}/YYYY-MM-DD/{uuid}.png`.
-- S3 server-side AES-256 encryption is requested by the signer. Persist the signed GET URL for the gallery; refresh it only when it expires.
+- Use `API_BASE_URL` for ordinary WorkInsight PHP API calls, including login, attendance, settings, and screenshot records.
+- Use `S3_SIGNING_API_BASE_URL` only for `POST /v1/screenshots/meta` (presigned upload URL/object key) and `GET /v1/screenshots/url` (fresh viewing URL).
+- PUT PNG bytes directly to private S3 using exactly the signer's required headers; do not send image bytes through the PHP API.
+- S3 object key: `users/u<sub>/YYYY-MM-DD/<screenshotId>.png`.
+- S3 server-side AES-256 encryption is requested by the signer. The durable screenshot reference is the object key; request a fresh viewing URL when needed.
 - AWS credentials stay in the Node service and never ship in the desktop app.
-- Each screenshot row is associated with its signed-in user and local session, and stores its S3 object key and latest signed URL in Drift metadata. The gallery filters local rows by signed-in user, then fetches each linked S3 object through a refreshed signed URL instead of listing S3 or polling a separate remote endpoint.
-- Uploads happen only after interval/manual capture. Failed uploads are not retried automatically at startup.
-- New screenshot image files are not retained locally.
+- Each display capture gets an independent screenshot ID and object key. The local row keeps its encrypted image until S3 upload and PHP API metadata synchronization both succeed.
+- Pending and failed rows retry at startup, after sign-in, and periodically. If an object key is already stored, retry only the metadata request.
+- The gallery requests fresh viewing URLs through the uploader and reads screenshot records from the PHP API.
 
 ## Performance
 

@@ -22,29 +22,34 @@ abstract final class AppEnv {
 
   /// Loads the selected dotenv file before the app is created.
   /// Values from the file take precedence over compile-time defaults.
-  static Future<void> initialize() async {
+  static Future<void> initialize({
+    Map<String, String> overrides = const {},
+    bool loadFiles = true,
+  }) async {
+    _fileValues = const {};
     final environment = const String.fromEnvironment(
       'APP_ENV',
       defaultValue: 'development',
     );
     final fileName = environment == 'production' ? '.env.production' : '.env';
-    final candidates = <File>[
-      File(
-        '${File(Platform.resolvedExecutable).parent.path}'
-        '${Platform.pathSeparator}$fileName',
-      ),
-      File('${Directory.current.path}${Platform.pathSeparator}$fileName'),
-    ];
-    for (final file in candidates) {
-      if (await file.exists()) {
-        _fileValues = _parse(await file.readAsLines());
-        break;
+    if (loadFiles) {
+      final candidates = <File>[
+        File(
+          '${File(Platform.resolvedExecutable).parent.path}'
+          '${Platform.pathSeparator}$fileName',
+        ),
+        File('${Directory.current.path}${Platform.pathSeparator}$fileName'),
+      ];
+      for (final file in candidates) {
+        if (await file.exists()) {
+          _fileValues = _parse(await file.readAsLines());
+          break;
+        }
       }
     }
-    if (isProduction) {
-      _validateBaseUrl('API_BASE_URL', apiBaseUrl);
-      _validateBaseUrl('S3_SIGNING_API_BASE_URL', s3SigningApiBaseUrl);
-    }
+    _fileValues = {..._fileValues, ...overrides};
+    _validateBaseUrl('API_BASE_URL', apiBaseUrl);
+    _validateBaseUrl('S3_SIGNING_API_BASE_URL', s3SigningApiBaseUrl);
   }
 
   static Map<String, String> _parse(List<String> lines) {
@@ -91,17 +96,8 @@ abstract final class AppEnv {
         _fileValues['API_BASE_URL'] ??
         const String.fromEnvironment('API_BASE_URL', defaultValue: '');
     if (configured.isEmpty) {
-      if (isProduction) {
-        throw StateError(
-          'Production requires API_BASE_URL in .env.production or a dart define.',
-        );
-      }
-      return _validateBaseUrl(
-        'API_BASE_URL',
-        const String.fromEnvironment(
-          'API_BASE_URL',
-          defaultValue: 'http://127.0.0.1:8787/api/',
-        ),
+      throw StateError(
+        'Missing API_BASE_URL. Set it in .env, .env.production, or a dart define.',
       );
     }
     return _validateBaseUrl('API_BASE_URL', configured);
@@ -115,17 +111,8 @@ abstract final class AppEnv {
           defaultValue: '',
         );
     if (configured.isEmpty) {
-      if (isProduction) {
-        throw StateError(
-          'Production requires S3_SIGNING_API_BASE_URL in .env.production or a dart define.',
-        );
-      }
-      return _validateBaseUrl(
-        'S3_SIGNING_API_BASE_URL',
-        const String.fromEnvironment(
-          'S3_SIGNING_API_BASE_URL',
-          defaultValue: 'http://127.0.0.1:8787/api/',
-        ),
+      throw StateError(
+        'Missing S3_SIGNING_API_BASE_URL. Set it in .env, .env.production, or a dart define.',
       );
     }
     return _validateBaseUrl('S3_SIGNING_API_BASE_URL', configured);

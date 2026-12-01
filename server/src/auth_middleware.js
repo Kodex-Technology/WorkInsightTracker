@@ -10,7 +10,7 @@ export function requireApiKey(req, res, next) {
   return next();
 }
 
-const successfulLaravelTokens = new Map();
+const successfulApiTokens = new Map();
 
 export function requireUploaderAuth({ fetchImpl = globalThis.fetch } = {}) {
   return async (req, res, next) => {
@@ -18,6 +18,7 @@ export function requireUploaderAuth({ fetchImpl = globalThis.fetch } = {}) {
     if (typeof apiKey === 'string' && isValidApiKey(apiKey)) {
       const backendUserId = req.headers['x-backend-user-id'];
       if (typeof backendUserId !== 'string' || !/^[0-9A-Za-z_-]{1,64}$/.test(backendUserId)) {
+        logAuthRejected('bad_backend_user_id');
         return res.status(400).json({ error: 'Invalid backend user id' });
       }
       req.uploaderUserId = backendUserId;
@@ -27,39 +28,46 @@ export function requireUploaderAuth({ fetchImpl = globalThis.fetch } = {}) {
     }
 
     const match = (req.headers.authorization || '').match(/^Bearer\s+([^\s]+)$/i);
-    if (!match) return res.status(401).json({ error: 'Unauthorized' });
+    if (!match) {
+      logAuthRejected(typeof apiKey === 'string' ? 'no_api_key' : 'no_token');
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
 
     try {
       const token = match[1];
       const claims = decodeJwtPayload(token);
       const userId = claims?.sub;
       const expiration = Number(claims?.exp);
-      if (
-        typeof userId !== 'string' ||
-        !/^[0-9A-Za-z_-]{1,64}$/.test(userId) ||
-        !Number.isFinite(expiration) ||
-        expiration <= Date.now() / 1000
-      ) {
+      if (!claims) {
+        logAuthRejected('bad_token');
         return res.status(401).json({ error: 'Unauthorized' });
       }
-
+      if (typeof userId !== 'string' || !/^[0-9A-Za-z_-]{1,64}$/.test(userId)) {
+        logAuthRejected('bad_sub');
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+      if (!Number.isFinite(expiration) || expiration <= Date.now() / 1000) {
+        logAuthRejected('expired');
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
       const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
       const now = Date.now();
-      const cachedUntil = successfulLaravelTokens.get(tokenHash);
+      const cachedUntil = successfulApiTokens.get(tokenHash);
       if (cachedUntil && cachedUntil > now) {
-        successfulLaravelTokens.delete(tokenHash);
-        successfulLaravelTokens.set(tokenHash, cachedUntil);
+        successfulApiTokens.delete(tokenHash);
+        successfulApiTokens.set(tokenHash, cachedUntil);
       } else {
-        if (cachedUntil) successfulLaravelTokens.delete(tokenHash);
-        const baseUrl = process.env.LARAVEL_API_BASE_URL;
+        if (cachedUntil) successfulApiTokens.delete(tokenHash);
+        const baseUrl = process.env.API_BASE_URL;
         let endpoint;
         try {
           const base = new URL(baseUrl);
           if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) {
-            throw new Error('Invalid Laravel API base URL');
+            throw new Error('Invalid API_BASE_URL');
           }
           endpoint = new URL('tracker/settings', base.href.endsWith('/') ? base : `${base.href}/`);
         } catch (_) {
+          logAuthRejected('php_api_unreachable');
           return res.status(503).json({ error: 'Authentication service unavailable' });
         }
 
@@ -72,24 +80,38 @@ export function requireUploaderAuth({ fetchImpl = globalThis.fetch } = {}) {
             signal: AbortSignal.timeout(5000),
           });
         } catch (_) {
+          logAuthRejected('php_api_unreachable');
           return res.status(503).json({ error: 'Authentication service unavailable' });
         }
-        if (response.status !== 200) return res.status(401).json({ error: 'Unauthorized' });
+        const contentType = response.headers.get('content-type') || '';
+        if (
+          response.status !== 200 ||
+          !contentType.toLowerCase().includes('application/json')
+        ) {
+          await response.body?.cancel();
+          logAuthRejected(`php_api_rejected(${response.status})`);
+          return res.status(401).json({ error: 'Unauthorized' });
+        }
         await response.body?.cancel();
 
-        successfulLaravelTokens.set(tokenHash, Math.min(now + 60_000, expiration * 1000));
-        while (successfulLaravelTokens.size > 1000) {
-          successfulLaravelTokens.delete(successfulLaravelTokens.keys().next().value);
+        successfulApiTokens.set(tokenHash, Math.min(now + 60_000, expiration * 1000));
+        while (successfulApiTokens.size > 1000) {
+          successfulApiTokens.delete(successfulApiTokens.keys().next().value);
         }
       }
 
       req.uploaderUserId = userId;
-      req.uploaderIdentityType = 'laravel';
+      req.uploaderIdentityType = 'php-api';
       return next();
     } catch (_) {
+      logAuthRejected('bad_token');
       return res.status(401).json({ error: 'Unauthorized' });
     }
   };
+}
+
+function logAuthRejected(reason) {
+  console.warn(`[uploader.auth] auth_rejected reason=${reason}`);
 }
 
 function isValidApiKey(supplied) {

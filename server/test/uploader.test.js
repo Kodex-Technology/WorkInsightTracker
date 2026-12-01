@@ -10,7 +10,7 @@ process.env.AWS_REGION = 'us-east-1';
 process.env.AWS_ACCESS_KEY_ID = 'test-access-key';
 process.env.AWS_SECRET_ACCESS_KEY = 'test-secret-key';
 process.env.AWS_S3_BUCKET = 'test-bucket';
-process.env.LARAVEL_API_BASE_URL = 'https://demo.workinsight.net/api/';
+process.env.API_BASE_URL = 'https://dev.kodextech.com/WorkInsight-Backend-PHP/api/';
 
 async function withServer(run, options = {}) {
   const app = express();
@@ -37,12 +37,15 @@ function makeToken(sub, exp = Math.floor(Date.now() / 1000) + 3600) {
   return `${encode({ alg: 'none' })}.${encode({ sub, exp })}.unsigned-test-signature`;
 }
 
-function laravelAccepted() {
+function phpApiAccepted() {
   return async (url, options) => {
-    assert.equal(url.href, 'https://demo.workinsight.net/api/tracker/settings');
+    assert.equal(url.href, 'https://dev.kodextech.com/WorkInsight-Backend-PHP/api/tracker/settings');
     assert.match(options.headers.Authorization, /^Bearer /);
     assert.equal(options.redirect, 'manual');
-    return new Response('{}', { status: 200 });
+    return new Response('{}', {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
   };
 }
 
@@ -82,7 +85,7 @@ test('valid key returns a presigned URL', async () => {
   });
 });
 
-test('valid Laravel token returns a user-scoped presigned URL', async () => {
+test('valid PHP API token returns a user-scoped presigned URL', async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/v1/screenshots/meta`, {
       method: 'POST',
@@ -95,29 +98,45 @@ test('valid Laravel token returns a user-scoped presigned URL', async () => {
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.match(body.objectKey, /^users\/u42\/2026-12-01\/healthcheck-test\.png$/);
-  }, { fetchImpl: laravelAccepted() });
+  }, { fetchImpl: phpApiAccepted() });
 });
 
-test('Laravel rejection returns 401', async () => {
+test('PHP API rejection returns 401', async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/v1/screenshots/meta`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${makeToken('laravel-rejected')}` },
+      headers: { authorization: `Bearer ${makeToken('php-api-rejected')}` },
       body: JSON.stringify(validBody),
     });
     assert.equal(response.status, 401);
   }, { fetchImpl: async () => new Response('{}', { status: 403 }) });
 });
 
-test('Laravel server error returns 401', async () => {
+test('PHP API server error returns 401', async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/v1/screenshots/meta`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${makeToken('laravel-error')}` },
+      headers: { authorization: `Bearer ${makeToken('php-api-error')}` },
       body: JSON.stringify(validBody),
     });
     assert.equal(response.status, 401);
   }, { fetchImpl: async () => new Response('{}', { status: 500 }) });
+});
+
+test('HTML website fallback with HTTP 200 is rejected', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/v1/screenshots/meta`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${makeToken('html-fallback')}` },
+      body: JSON.stringify(validBody),
+    });
+    assert.equal(response.status, 401);
+  }, {
+    fetchImpl: async () => new Response('<!DOCTYPE html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    }),
+  });
 });
 
 test('garbage Bearer token returns 401', async () => {
@@ -131,18 +150,18 @@ test('garbage Bearer token returns 401', async () => {
   }, { fetchImpl: async () => { throw new Error('must not be called'); } });
 });
 
-test('unreachable Laravel returns 503', async () => {
+test('unreachable PHP API returns 503', async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/v1/screenshots/meta`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${makeToken('laravel-down')}` },
+      headers: { authorization: `Bearer ${makeToken('php-api-down')}` },
       body: JSON.stringify(validBody),
     });
     assert.equal(response.status, 503);
   }, { fetchImpl: async () => { throw new Error('offline'); } });
 });
 
-test('expired token returns 401 without contacting Laravel', async () => {
+test('expired token returns 401 without contacting the PHP API', async () => {
   let called = false;
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/v1/screenshots/meta`, {
@@ -169,17 +188,17 @@ test('Bearer identity ignores a spoofed backend user id', async () => {
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.match(body.objectKey, /^users\/utrusted-user\//);
-  }, { fetchImpl: laravelAccepted() });
+  }, { fetchImpl: phpApiAccepted() });
 });
 
-test('Laravel user cannot request another user screenshot URL', async () => {
+test('PHP API user cannot request another user screenshot URL', async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(
       `${baseUrl}/api/v1/screenshots/url?objectKey=${encodeURIComponent('users/uother/2026-12-01/screenshot.png')}`,
       { headers: { authorization: `Bearer ${makeToken('owner')}` } },
     );
     assert.equal(response.status, 403);
-  }, { fetchImpl: laravelAccepted() });
+  }, { fetchImpl: phpApiAccepted() });
 });
 
 test('spoofed backend user id without a key returns 401', async () => {

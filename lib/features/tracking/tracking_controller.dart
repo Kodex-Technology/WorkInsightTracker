@@ -4,11 +4,13 @@ import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/data/auth/auth_models.dart';
 import 'package:witrack/data/database/app_database.dart';
 import 'package:witrack/data/providers.dart';
 import 'package:witrack/data/screenshots/screenshot_store.dart';
 import 'package:witrack/data/tracking/tracker_api_controller.dart';
+import 'package:witrack/data/tracking/screenshot_pipeline_log.dart';
 import 'package:witrack/data/settings/settings_repository.dart';
 import 'package:witrack/domain/tracking/session_clock.dart';
 import 'package:witrack/domain/tracking/tracking_state.dart';
@@ -121,7 +123,9 @@ class TrackingController extends Notifier<TrackingUiState> {
   bool _uploadsPausedForAuth = false;
   bool _uploadUnauthorizedLogged = false;
   bool _signedOutAfterUnauthorized = false;
+  bool _startupScreenshotLogWritten = false;
   String? _pausedUploaderToken;
+  DateTime? _authPauseUntil;
   final Set<String> _activeUploadIds = {};
   final Map<String, int> _uploadRetryCounts = {};
   final Map<String, DateTime> _uploadRetryAt = {};
@@ -141,6 +145,12 @@ class TrackingController extends Notifier<TrackingUiState> {
     ref.onDispose(_disposeInternal);
     ref.listen(authControllerProvider, (previous, next) {
       final token = next.user?.token;
+      if (previous?.user?.token != token) {
+        // ignore: avoid_print
+        print(
+          '[witrack.screenshots] auth token changed tokenPresent=${token?.isNotEmpty == true ? 'yes' : 'no'}',
+        );
+      }
       if (token?.isNotEmpty != true) {
         if (_uploadsPausedForAuth) _signedOutAfterUnauthorized = true;
         return;
@@ -148,10 +158,18 @@ class TrackingController extends Notifier<TrackingUiState> {
       if (!_uploadsPausedForAuth ||
           token != _pausedUploaderToken ||
           _signedOutAfterUnauthorized) {
+        final wasPaused = _uploadsPausedForAuth;
         _uploadsPausedForAuth = false;
+        _authPauseUntil = null;
         _uploadUnauthorizedLogged = false;
         _signedOutAfterUnauthorized = false;
         _pausedUploaderToken = null;
+        if (wasPaused) {
+          // ignore: avoid_print
+          print(
+            '[witrack.screenshots] uploads resumed reason=sign_in_or_token_change tokenPresent=yes',
+          );
+        }
         unawaited(_processPendingUploads(force: true));
       }
     });
@@ -169,12 +187,21 @@ class TrackingController extends Notifier<TrackingUiState> {
   }
 
   Future<void> _bootstrap() async {
+    final user = ref.read(authControllerProvider).user;
+    if (!_startupScreenshotLogWritten) {
+      _startupScreenshotLogWritten = true;
+      ScreenshotPipelineLog.startup(
+        apiBaseUrl: AppEnv.apiBaseUrl,
+        signingBaseUrl: AppEnv.s3SigningApiBaseUrl,
+        appEnvironment: AppEnv.current.name,
+        tokenPresent: user?.token?.isNotEmpty == true,
+      );
+    }
     _settings = await _loadTrackingSettings();
     await _engine.updatePolicies(
       idleThresholdSeconds: _settings.idleThresholdMinutes * 60,
       autoPauseOnIdle: _settings.autoPauseOnIdle,
     );
-    final user = ref.read(authControllerProvider).user;
     unawaited(_processPendingUploads(force: true));
     if (user != null) {
       final today = await ref
@@ -866,29 +893,53 @@ class TrackingController extends Notifier<TrackingUiState> {
       final productivityMeta = productivity.toJson();
       DateTime? last;
       for (final image in images) {
-        final row = await store.persistCapture(
-          userId: ref.read(authControllerProvider).user?.id,
-          sessionId: sessionId,
-          projectId: state.projectId,
-          taskId: state.taskId,
-          displayIndex: image.displayIndex,
-          width: image.width,
-          height: image.height,
-          pngBytes: image.pngBytes,
-          isTestCapture: isTest,
-          metadata: {
-            'source': isTest ? 'test_capture' : 'interval',
-            if (state.projectName != null) 'projectName': state.projectName,
-            if (state.taskName != null) 'taskName': state.taskName,
-            ...productivityMeta,
-          },
+        final Screenshot row;
+        try {
+          row = await store.persistCapture(
+            userId: ref.read(authControllerProvider).user?.id,
+            sessionId: sessionId,
+            projectId: state.projectId,
+            taskId: state.taskId,
+            displayIndex: image.displayIndex,
+            width: image.width,
+            height: image.height,
+            pngBytes: image.pngBytes,
+            isTestCapture: isTest,
+            metadata: {
+              'source': isTest ? 'test_capture' : 'interval',
+              if (state.projectName != null) 'projectName': state.projectName,
+              if (state.taskName != null) 'taskName': state.taskName,
+              ...productivityMeta,
+            },
+          );
+        } catch (error, stackTrace) {
+          // ignore: avoid_print
+          print(
+            '[witrack.screenshots] [1/6 detected] display=${image.displayIndex} '
+            'bytes=${image.pngBytes.length} session=$sessionId savedLocally=no '
+            'errorType=${error.runtimeType} reason=${ScreenshotPipelineLog.excerpt('$error', secrets: [ref.read(authControllerProvider).user?.token ?? ''])}',
+          );
+          developer.log(
+            'Screenshot local persistence failed: ${ScreenshotPipelineLog.safeText('$error', secrets: [ref.read(authControllerProvider).user?.token ?? ''])}',
+            name: 'witrack.screenshots',
+            error: ScreenshotPipelineLog.safeText(
+              '$error',
+              secrets: [ref.read(authControllerProvider).user?.token ?? ''],
+            ),
+            stackTrace: stackTrace,
+          );
+          rethrow;
+        }
+        ScreenshotPipelineLog.step(
+          row.id,
+          '1/6 detected',
+          'captured display=${image.displayIndex} bytes=${image.pngBytes.length} '
+              'session=$sessionId savedLocally=yes',
         );
         final authUser = ref.read(authControllerProvider).user;
         await store.updateUploadStatus(id: row.id, status: 'pending');
         if (authUser != null) {
-          unawaited(
-            _uploadScreenshotRow(row, authUser, pngBytes: image.pngBytes),
-          );
+          _launchScreenshotUpload(row, authUser, image.pngBytes);
         }
         last = row.takenAt;
       }
@@ -908,13 +959,71 @@ class TrackingController extends Notifier<TrackingUiState> {
                   '${images.length} display(s) · ${productivity.percent.toStringAsFixed(0)}% productive',
             );
       }
-    } catch (e) {
-      state = state.copyWith(errorMessage: 'Screenshot failed: $e');
+    } catch (e, stackTrace) {
+      // ignore: avoid_print
+      print(
+        '[witrack.screenshots] capture pipeline failed '
+        'errorType=${e.runtimeType} reason=${ScreenshotPipelineLog.excerpt('$e', secrets: [ref.read(authControllerProvider).user?.token ?? ''])}',
+      );
+      developer.log(
+        'Screenshot capture pipeline failed: ${ScreenshotPipelineLog.safeText('$e', secrets: [ref.read(authControllerProvider).user?.token ?? ''])}',
+        name: 'witrack.screenshots',
+        error: ScreenshotPipelineLog.safeText(
+          '$e',
+          secrets: [ref.read(authControllerProvider).user?.token ?? ''],
+        ),
+        stackTrace: stackTrace,
+      );
+      state = state.copyWith(
+        errorMessage:
+            'Screenshot failed: ${ScreenshotPipelineLog.excerpt('$e', secrets: [ref.read(authControllerProvider).user?.token ?? ''])}',
+      );
     }
   }
 
+  void _launchScreenshotUpload(
+    Screenshot row,
+    AuthUser user,
+    Uint8List pngBytes,
+  ) {
+    unawaited(() async {
+      try {
+        await _uploadScreenshotRow(row, user, pngBytes: pngBytes);
+      } catch (error, stackTrace) {
+        ScreenshotPipelineLog.step(
+          row.id,
+          '6/6 done',
+          'status=failed objectKey=${row.s3ObjectKey ?? 'none'} '
+              'errorType=${error.runtimeType} '
+              'reason=${ScreenshotPipelineLog.excerpt('$error', secrets: [user.token ?? ''])} retry=worker_error',
+        );
+        developer.log(
+          'Uncaught background screenshot upload failure: ${ScreenshotPipelineLog.safeText('$error', secrets: [user.token ?? ''])}',
+          name: 'witrack.screenshots',
+          error: ScreenshotPipelineLog.safeText(
+            '$error',
+            secrets: [user.token ?? ''],
+          ),
+          stackTrace: stackTrace,
+        );
+      }
+    }());
+  }
+
   Future<void> _processPendingUploads({bool force = false}) async {
-    if (_uploadProcessBusy || _uploadsPausedForAuth) return;
+    if (_uploadProcessBusy) return;
+    if (_uploadsPausedForAuth) {
+      final retryAt = _authPauseUntil;
+      if (retryAt == null || retryAt.isAfter(DateTime.now())) return;
+      _uploadsPausedForAuth = false;
+      _authPauseUntil = null;
+      _uploadUnauthorizedLogged = false;
+      // ignore: avoid_print
+      print(
+        '[witrack.screenshots] uploads resumed reason=auth_cooldown_elapsed '
+        'retryAt=${retryAt.toIso8601String()}',
+      );
+    }
     final user = ref.read(authControllerProvider).user;
     if (user?.token?.isNotEmpty != true) return;
     _uploadProcessBusy = true;
@@ -926,6 +1035,13 @@ class TrackingController extends Notifier<TrackingUiState> {
         if (_activeUploadIds.contains(row.id)) continue;
         final retryAt = _uploadRetryAt[row.id];
         if (!force && retryAt != null && retryAt.isAfter(now)) continue;
+        ScreenshotPipelineLog.step(
+          row.id,
+          '1/6 detected',
+          'queued local retry display=${row.displayIndex} bytes=${row.byteSize} '
+              'session=${row.sessionId} savedLocally=yes '
+              'objectKeyPresent=${row.s3ObjectKey?.isNotEmpty == true ? 'yes' : 'no'}',
+        );
         await _uploadScreenshotRow(row, user!);
       }
     } finally {
@@ -938,17 +1054,13 @@ class TrackingController extends Notifier<TrackingUiState> {
     AuthUser user, {
     Uint8List? pngBytes,
   }) async {
-    final api = ref.read(trackerApiControllerProvider);
     if (_uploadsPausedForAuth) return;
     if (user.token?.isNotEmpty != true) {
-      await api.uploadScreenshotToS3(
-        user: user,
-        screenshotId: row.id,
-        sessionId: row.sessionId,
-        takenAt: row.takenAt,
-        takenDay: row.takenDay ?? ScreenshotStore.dayKey(row.takenAt.toLocal()),
-        pngBytes: pngBytes ?? Uint8List(0),
-        displayIndex: row.displayIndex,
+      ScreenshotPipelineLog.step(
+        row.id,
+        '6/6 done',
+        'status=pending objectKey=${row.s3ObjectKey ?? 'none'} '
+            'errorType=StateError reason=no_workinsight_token retry=after_sign_in',
       );
       return;
     }
@@ -956,6 +1068,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     final store = ref.read(screenshotStoreProvider);
     var objectKey = row.s3ObjectKey;
     try {
+      final api = ref.read(trackerApiControllerProvider);
       if (objectKey == null || objectKey.isEmpty) {
         final bytes = pngBytes ?? await store.readDecrypted(row);
         if (bytes == null) {
@@ -979,9 +1092,32 @@ class TrackingController extends Notifier<TrackingUiState> {
             );
           },
         );
-        if (upload == null) return;
+        if (upload == null) {
+          ScreenshotPipelineLog.step(
+            row.id,
+            '6/6 done',
+            'status=pending objectKey=none errorType=StateError '
+                'reason=no_workinsight_token retry=after_sign_in',
+          );
+          return;
+        }
         objectKey = upload.objectKey;
       } else {
+        ScreenshotPipelineLog.step(
+          row.id,
+          '2/6 sign-request',
+          'skipped reason=stored_object_key tokenPresent=yes',
+        );
+        ScreenshotPipelineLog.step(
+          row.id,
+          '3/6 sign-response',
+          'skipped objectKey=$objectKey',
+        );
+        ScreenshotPipelineLog.step(
+          row.id,
+          '4/6 s3-put',
+          'skipped reason=object_already_uploaded objectKey=$objectKey',
+        );
         await api.saveScreenshotMetadata(
           user: user,
           screenshotId: row.id,
@@ -1000,6 +1136,11 @@ class TrackingController extends Notifier<TrackingUiState> {
       );
       _uploadRetryCounts.remove(row.id);
       _uploadRetryAt.remove(row.id);
+      ScreenshotPipelineLog.step(
+        row.id,
+        '6/6 done',
+        'status=uploaded objectKey=${objectKey ?? 'none'}',
+      );
     } on ScreenshotUploaderUnauthorizedException {
       await store.updateUploadStatus(
         id: row.id,
@@ -1008,6 +1149,19 @@ class TrackingController extends Notifier<TrackingUiState> {
       );
       _uploadsPausedForAuth = true;
       _pausedUploaderToken = user.token;
+      _authPauseUntil = DateTime.now().add(const Duration(minutes: 5));
+      // ignore: avoid_print
+      print(
+        '[witrack.screenshots] uploads paused reason=uploader_returned_401 '
+        'retryAt=${_authPauseUntil!.toIso8601String()} tokenPresent=yes',
+      );
+      ScreenshotPipelineLog.step(
+        row.id,
+        '6/6 done',
+        'status=failed objectKey=${objectKey ?? 'none'} '
+            'errorType=ScreenshotUploaderUnauthorizedException '
+            'reason=uploader_returned_401 retryAt=${_authPauseUntil!.toIso8601String()}',
+      );
       if (!_uploadUnauthorizedLogged) {
         _uploadUnauthorizedLogged = true;
         developer.log(
@@ -1024,12 +1178,23 @@ class TrackingController extends Notifier<TrackingUiState> {
       final attempts = (_uploadRetryCounts[row.id] ?? 0) + 1;
       _uploadRetryCounts[row.id] = attempts;
       final delaySeconds = (30 * (1 << (attempts - 1))).clamp(30, 900).toInt();
-      _uploadRetryAt[row.id] = DateTime.now().add(
-        Duration(seconds: delaySeconds),
+      final nextRetry = DateTime.now().add(Duration(seconds: delaySeconds));
+      _uploadRetryAt[row.id] = nextRetry;
+      ScreenshotPipelineLog.step(
+        row.id,
+        '6/6 done',
+        'status=failed objectKey=${objectKey ?? 'none'} '
+            'errorType=${error.runtimeType} '
+            'reason=${ScreenshotPipelineLog.safeText('$error', secrets: [user.token ?? ''])} '
+            'retryAt=${nextRetry.toIso8601String()}',
       );
       developer.log(
-        'Screenshot upload deferred for retry: id=${row.id} (${error.runtimeType}).',
+        'Screenshot upload deferred for retry: id=${row.id}: ${ScreenshotPipelineLog.safeText('$error', secrets: [user.token ?? ''])}',
         name: 'witrack.screenshots',
+        error: ScreenshotPipelineLog.safeText(
+          '$error',
+          secrets: [user.token ?? ''],
+        ),
       );
     } finally {
       _activeUploadIds.remove(row.id);

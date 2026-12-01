@@ -80,13 +80,13 @@
 
 ## ADR-014 — Local Node signer for screenshot uploads
 
-**Decision:** For the current Windows validation flow, each screenshot capture makes one request to the local Node signer for short-lived PUT and GET URLs, then uploads PNG bytes directly to private S3. Verified identities map to stable sequential public IDs (`user1`, `user2`, …); new keys use `users/{public_user_id}/{yyyy-MM-dd}/{uuid}.png`. The signer retains legacy UID-key access for existing captures. AWS credentials remain on the Node service. The desktop stores user ID, local session ID, object key, and latest signed URL with screenshot metadata. URLs are refreshed on demand after expiry. Older failed captures are not re-uploaded automatically on app startup. Screenshot upload does not call the Laravel API. Attendance sync remains disabled by its existing development setting.
-**Why:** Validate real screenshot capture and S3 storage while the PHP upload endpoint is unavailable. The local flow is for development validation; production signing authentication and deployment remain a separate decision.
+**Decision:** Each display capture requests a short-lived PUT URL and object key from the uploader, uploads PNG bytes directly to private S3, then saves screenshot metadata through the WorkInsight PHP API. The uploader validates the token using the shared `API_BASE_URL`, and object keys use `users/u<sub>/YYYY-MM-DD/<screenshotId>.png`. The desktop retains encrypted local files until upload and metadata sync complete, retries pending/failed rows, and refreshes viewing links through the uploader. AWS credentials remain on the uploader.
+**Why:** Keep image bytes out of the PHP API while preserving user-scoped metadata, retryability, and private S3 storage.
 **Date:** 2026-11-30
 
-## ADR-015 — Laravel screenshot metadata and attendance sync
+## ADR-015 — PHP API screenshot metadata and attendance sync
 
-**Decision:** Keep the Node service responsible for private S3 signing and direct image transfer. After upload, the desktop saves the screenshot ID, session ID, object key, and signed GET URL through authenticated Laravel APIs. Laravel scopes screenshot list, create, and URL refresh operations to the authenticated portal user; Drift caches those records for gallery use. Enable the existing authenticated attendance sync to Laravel at Start, configured intervals, and Stop.
-**Why:** The portal needs durable, user-scoped screenshot/session metadata and attendance updates. S3 paths use stable public IDs from the signer, while database ownership uses Laravel's authenticated user ID.
+**Decision:** Keep the Node service responsible for private S3 signing. The desktop saves screenshot IDs, session IDs, and object keys through authenticated PHP API endpoints. The API scopes records to the authenticated portal user; Drift caches those records for the gallery. Use the same `API_BASE_URL` for login, settings, screenshots, and attendance.
+**Why:** The portal needs durable user-scoped screenshot/session metadata and attendance updates. S3 paths use the validated token subject while database ownership remains server-controlled.
 **Date:** 2026-11-30
 

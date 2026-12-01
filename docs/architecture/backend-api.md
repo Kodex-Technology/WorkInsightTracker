@@ -155,15 +155,15 @@ Returns same shape for dashboard/calendar rebuild on another device.
 → { "uploadUrl": "https://…signed…", "id": "shot_…" }
 ```
 
-The desktop calls `POST https://uploader.workinsight.net/api/v1/screenshots/meta` with the WorkInsight Bearer token and screenshot metadata. The uploader validates that token against the authenticated `GET /api/tracker/settings` endpoint on `https://demo.workinsight.net/api/`, then derives the owner from the token's `sub` claim. It returns a short-lived PUT URL, `objectKey`, and `requiredHeaders`; the desktop PUTs the PNG to S3 using exactly those headers. Laravel metadata is saved with `POST /api/tracker/screenshots/metadata` using `id`, `session_id`, `taken_at`, `display_index`, `object_key`, and `byte_size`. The object key is the durable source of truth; signed GET URLs are fetched from `GET /api/v1/screenshots/url` when needed. AWS credentials remain only on the signing service.
+The desktop calls `POST https://uploader.workinsight.net/api/v1/screenshots/meta` with the WorkInsight Bearer token and screenshot metadata. The uploader validates that token against `GET tracker/settings` on the same PHP API base configured for the desktop, then derives the owner from the token's `sub` claim. It returns a short-lived PUT URL, `objectKey`, and `requiredHeaders`; the desktop PUTs the PNG to S3 using exactly those headers. Screenshot metadata is saved with `POST tracker/screenshots/metadata` on the shared PHP API base using `id`, `session_id`, `taken_at`, `display_index`, `object_key`, and `byte_size`. The object key is the durable source of truth; signed GET URLs are fetched from `GET /api/v1/screenshots/url` when needed. AWS credentials remain only on the signing service.
 
 ### `GET /v1/screenshots/url`
 
-The uploader creates fresh signed GET URLs for an authenticated user's stored `object_key`. Expired Laravel or local cached URLs are not used as the source of truth; the desktop requests a new URL from this endpoint.
+The uploader creates fresh signed GET URLs for an authenticated user's stored `object_key`. Expired API or local cached URLs are not used as the source of truth; the desktop requests a new URL from this endpoint.
 
 ## Policies
 
-### Tracker settings (implemented in Laravel backend)
+### Tracker settings (implemented in the WorkInsight PHP API)
 
 `GET /api/tracker/settings` requires `auth:api` and returns settings for the authenticated user's organization. `PUT /api/tracker/settings` requires an active organization admin and saves to `tracker_organization_preferences`, scoped to that admin's organization. All signed-in users in the organization load the same policy. Desktop clients refresh the policy periodically while tracking.
 
@@ -171,9 +171,9 @@ The uploader creates fresh signed GET URLs for an authenticated user's stored `o
 
 - `POST /api/tracker/attendance` requires `auth:api` and records the authenticated user's check-in at Start and check-out at Stop.
 - `POST /api/tracker/screenshots/metadata` saves screenshot metadata after direct S3 upload; `GET /api/tracker/screenshots` returns only the authenticated user's records.
-- Automatic interval captures and manual test captures request URLs from the uploader, PUT PNG bytes directly to S3, then save the object key in Laravel linked to the session. Drift retains the encrypted local file until synchronization succeeds and retries metadata-only when an object key has already been saved.
+- Automatic interval captures and manual test captures request upload URLs and viewing links from the uploader, PUT PNG bytes directly to S3, then save the object key through the PHP API linked to the session. Drift retains the encrypted local file until synchronization succeeds and retries metadata-only when an object key has already been saved.
 
-Attendance interval sync uses `POST /api/tracker/attendance` with the ScreenIO-compatible `{ id, employmentId, from, to, note, projectId }` shape at Start, each organization-configured interval, and Stop. `from` and `to` are Unix seconds; Laravel interprets them in `Asia/Karachi`, excludes Normal or removed accounts, applies shift selection, and updates check-in/check-out on the matching tracker attendance row. Start sends `to == from`; later requests update the same UUID with the current `to`.
+Attendance interval sync uses `POST /api/tracker/attendance` with the ScreenIO-compatible `{ id, employmentId, from, to, note, projectId }` shape at Start, each organization-configured interval, and Stop. `from` and `to` are Unix seconds; the PHP API interprets them in `Asia/Karachi`, excludes Normal or removed accounts, applies shift selection, and updates check-in/check-out on the matching tracker attendance row. Start sends `to == from`; later requests update the same UUID with the current `to`.
 
 ### `GET /v1/policies`
 

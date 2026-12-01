@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/data/auth/auth_models.dart';
+import 'package:witrack/data/tracking/screenshot_pipeline_log.dart';
 
 /// HTTP integration for attendance and screenshots; native capture stays local.
 class TrackerApiController {
@@ -117,26 +118,71 @@ class TrackerApiController {
   }) async {
     if (user.token?.isNotEmpty != true) {
       throw StateError(
-        'A portal sign-in token is required to save screenshots to Laravel.',
+        'A portal sign-in token is required to save screenshots to the PHP API.',
       );
     }
-    final response = await _client.post(
-      AppEnv.apiUri('tracker/screenshots/metadata'),
-      headers: {..._headers(user), 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'id': screenshotId,
-        'session_id': sessionId,
-        'taken_at': takenAt.toUtc().toIso8601String(),
-        'display_index': displayIndex,
-        'object_key': objectKey,
-        'byte_size': byteSize,
-      }),
+    final uri = AppEnv.apiUri('tracker/screenshots/metadata');
+    ScreenshotPipelineLog.step(
+      screenshotId,
+      '5/6 php-api-save',
+      'POST ${uri.origin}${uri.path}',
     );
+    final stopwatch = Stopwatch()..start();
+    late final http.Response response;
+    try {
+      response = await _client.post(
+        uri,
+        headers: {..._headers(user), 'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'id': screenshotId,
+          'session_id': sessionId,
+          'taken_at': takenAt.toUtc().toIso8601String(),
+          'display_index': displayIndex,
+          'object_key': objectKey,
+          'byte_size': byteSize,
+        }),
+      );
+    } catch (error) {
+      final excerpt = ScreenshotPipelineLog.excerpt(
+        '$error',
+        secrets: [if (user.token != null) user.token!],
+      );
+      ScreenshotPipelineLog.step(
+        screenshotId,
+        '5/6 php-api-save',
+        'status=network_error elapsedMs=${stopwatch.elapsedMilliseconds} response=$excerpt',
+      );
+      // ignore: avoid_print
+      print(
+        '[witrack.screenshots] PHP-API-ISSUE: POST ${uri.path} '
+        'status=network_error response=$excerpt',
+      );
+      rethrow;
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      final excerpt = ScreenshotPipelineLog.excerpt(
+        response.body,
+        secrets: [if (user.token != null) user.token!],
+      );
+      ScreenshotPipelineLog.step(
+        screenshotId,
+        '5/6 php-api-save',
+        'status=${response.statusCode} elapsedMs=${stopwatch.elapsedMilliseconds} response=$excerpt',
+      );
+      // ignore: avoid_print
+      print(
+        '[witrack.screenshots] PHP-API-ISSUE: POST ${uri.path} '
+        'status=${response.statusCode} response=$excerpt',
+      );
       throw Exception(
-        'Screenshot metadata save failed (${response.statusCode}).',
+        'Screenshot metadata save failed (${response.statusCode}): $excerpt',
       );
     }
+    ScreenshotPipelineLog.step(
+      screenshotId,
+      '5/6 php-api-save',
+      'status=${response.statusCode} elapsedMs=${stopwatch.elapsedMilliseconds} ${ScreenshotPipelineLog.messageAndId(response.body, secrets: [if (user.token != null) user.token!])}',
+    );
     final body = jsonDecode(response.body);
     if (body is! Map<String, dynamic>) {
       throw Exception('Invalid screenshot metadata response.');
@@ -144,7 +190,7 @@ class TrackerApiController {
     return body;
   }
 
-  Future<List<Map<String, dynamic>>> listLaravelScreenshots({
+  Future<List<Map<String, dynamic>>> listScreenshots({
     required AuthUser user,
     String? from,
     String? to,
@@ -170,7 +216,7 @@ class TrackerApiController {
         .toList();
   }
 
-  Future<void> updateLaravelScreenshotUrl({
+  Future<void> updateScreenshotUrl({
     required AuthUser user,
     required String screenshotId,
     required String s3Url,
@@ -234,22 +280,43 @@ class TrackerApiController {
       name: 'witrack.screenshots',
     );
     try {
-      final response = await _client.post(
-        uri,
-        headers: {
-          ..._uploaderHeaders(user),
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'screenshotId': screenshotId,
-          'takenAt': takenAt.toUtc().toIso8601String(),
-          'takenDay': takenDay,
-          'contentType': 'image/png',
-          'contentLength': pngBytes.length,
-        }),
+      ScreenshotPipelineLog.step(
+        screenshotId,
+        '2/6 sign-request',
+        'POST ${uri.origin}${uri.path} tokenPresent=yes contentLength=${pngBytes.length}',
       );
+      final signStopwatch = Stopwatch()..start();
+      late final http.Response response;
+      try {
+        response = await _client.post(
+          uri,
+          headers: {
+            ..._uploaderHeaders(user),
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            'screenshotId': screenshotId,
+            'takenAt': takenAt.toUtc().toIso8601String(),
+            'takenDay': takenDay,
+            'contentType': 'image/png',
+            'contentLength': pngBytes.length,
+          }),
+        );
+      } catch (error) {
+        ScreenshotPipelineLog.step(
+          screenshotId,
+          '3/6 sign-response',
+          'status=network_error elapsedMs=${signStopwatch.elapsedMilliseconds} errorType=${error.runtimeType} reason=${ScreenshotPipelineLog.excerpt('$error', secrets: [user.token!])}',
+        );
+        rethrow;
+      }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        ScreenshotPipelineLog.step(
+          screenshotId,
+          '3/6 sign-response',
+          'status=${response.statusCode} elapsedMs=${signStopwatch.elapsedMilliseconds} error=${ScreenshotPipelineLog.errorField(response.body, secrets: [user.token!])}',
+        );
         if (response.statusCode == 401) {
           throw const ScreenshotUploaderUnauthorizedException();
         }
@@ -257,6 +324,11 @@ class TrackerApiController {
       }
       final metadata = jsonDecode(response.body);
       if (metadata is! Map<String, dynamic>) {
+        ScreenshotPipelineLog.step(
+          screenshotId,
+          '3/6 sign-response',
+          'status=${response.statusCode} elapsedMs=${signStopwatch.elapsedMilliseconds} error=invalid_json_shape',
+        );
         throw Exception('S3 signer returned an invalid response.');
       }
       final uploadUrl = metadata['uploadUrl']?.toString();
@@ -267,22 +339,62 @@ class TrackerApiController {
           uploadUrl.isEmpty ||
           objectKey == null ||
           objectKey.isEmpty) {
+        ScreenshotPipelineLog.step(
+          screenshotId,
+          '3/6 sign-response',
+          'status=${response.statusCode} elapsedMs=${signStopwatch.elapsedMilliseconds} error=missing_upload_fields',
+        );
         throw Exception('S3 signer returned no upload URL or object key.');
       }
-
       if (requiredHeaders is! Map) {
+        ScreenshotPipelineLog.step(
+          screenshotId,
+          '3/6 sign-response',
+          'status=${response.statusCode} elapsedMs=${signStopwatch.elapsedMilliseconds} error=missing_required_headers',
+        );
         throw Exception('S3 signer returned no required upload headers.');
       }
-      final uploadResponse = await _client.put(
-        Uri.parse(uploadUrl),
-        headers: requiredHeaders.map(
-          (key, value) => MapEntry('$key', '$value'),
-        ),
-        body: pngBytes,
+
+      final uploadUri = Uri.parse(uploadUrl);
+      ScreenshotPipelineLog.step(
+        screenshotId,
+        '3/6 sign-response',
+        'status=${response.statusCode} elapsedMs=${signStopwatch.elapsedMilliseconds} objectKey=$objectKey putUrl=${ScreenshotPipelineLog.safeUrl(uploadUri)}',
       );
-      if (uploadResponse.statusCode < 200 || uploadResponse.statusCode >= 300) {
+
+      final putStopwatch = Stopwatch()..start();
+      ScreenshotPipelineLog.step(
+        screenshotId,
+        '4/6 s3-put',
+        'PUT host=${uploadUri.host}',
+      );
+      late final http.Response uploadResponse;
+      try {
+        uploadResponse = await _client.put(
+          uploadUri,
+          headers: requiredHeaders.map(
+            (key, value) => MapEntry('$key', '$value'),
+          ),
+          body: pngBytes,
+        );
+      } catch (error) {
+        ScreenshotPipelineLog.step(
+          screenshotId,
+          '4/6 s3-put',
+          'host=${uploadUri.host} status=network_error elapsedMs=${putStopwatch.elapsedMilliseconds} errorType=${error.runtimeType} reason=${ScreenshotPipelineLog.excerpt('$error', secrets: [user.token!])}',
+        );
+        rethrow;
+      }
+      final s3Failure =
+          uploadResponse.statusCode < 200 || uploadResponse.statusCode >= 300;
+      ScreenshotPipelineLog.step(
+        screenshotId,
+        '4/6 s3-put',
+        'host=${uploadUri.host} status=${uploadResponse.statusCode} elapsedMs=${putStopwatch.elapsedMilliseconds}${s3Failure ? ' ${ScreenshotPipelineLog.s3XmlError(uploadResponse.body)}' : ''}',
+      );
+      if (s3Failure) {
         throw Exception(
-          'Direct S3 upload failed (${uploadResponse.statusCode}).',
+          'Direct S3 upload failed (${uploadResponse.statusCode}): ${ScreenshotPipelineLog.s3XmlError(uploadResponse.body)}',
         );
       }
 
@@ -308,8 +420,9 @@ class TrackerApiController {
       );
     } catch (error) {
       developer.log(
-        'Screenshot upload failed: id=$screenshotId (${error.runtimeType}).',
+        'Screenshot upload failed: id=$screenshotId: ${ScreenshotPipelineLog.safeText('$error', secrets: [user.token!])}',
         name: 'witrack.screenshots',
+        error: ScreenshotPipelineLog.safeText('$error', secrets: [user.token!]),
       );
       rethrow;
     }

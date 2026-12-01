@@ -21,7 +21,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-Desktop API configuration uses `https://demo.workinsight.net/api/` for the WorkInsight Demo API and `https://uploader.workinsight.net/api/` for screenshot signing. Production builds require HTTPS endpoints from `.env.production`.
+Desktop API configuration uses `https://dev.kodextech.com/WorkInsight-Backend-PHP/api/` for the WorkInsight PHP API and `https://uploader.workinsight.net/api/` for screenshot signing. Production builds require HTTPS endpoints from `.env.production`.
 
 ## Useful commands
 
