@@ -18,6 +18,8 @@ class MethodChannelTrackingEngine implements TrackingEngine {
   Timer? _pollTimer;
   TrackingStatus _lastStatus = TrackingStatus.stopped;
   String? _lastApp;
+  String? _lastWindowTitle;
+  bool _collectWindowTitles = false;
   int _sampleTicks = 0;
   bool _sessionActive = false;
 
@@ -76,11 +78,15 @@ class MethodChannelTrackingEngine implements TrackingEngine {
   Future<void> updatePolicies({
     required int idleThresholdSeconds,
     required bool autoPauseOnIdle,
+    bool collectWindowTitles = false,
   }) async {
     _ensureDesktop();
+    _collectWindowTitles = collectWindowTitles;
+    if (!collectWindowTitles) _lastWindowTitle = null;
     await _methods.invokeMethod<void>('updatePolicies', {
       'idleThresholdSeconds': idleThresholdSeconds,
       'autoPauseOnIdle': autoPauseOnIdle,
+      'collectWindowTitles': collectWindowTitles,
     });
   }
 
@@ -160,12 +166,17 @@ class MethodChannelTrackingEngine implements TrackingEngine {
         _lastStatus = status;
         _statusController.add(TrackingStatusEvent(status: status, at: at));
       }
-      if (app != _lastApp) {
+      final windowTitle = _collectWindowTitles
+          ? map['windowTitle'] as String?
+          : null;
+      if (app != _lastApp || windowTitle != _lastWindowTitle) {
         _lastApp = app;
+        _lastWindowTitle = windowTitle;
         _appController.add(
           ForegroundAppEvent(
             appName: app,
             exeName: map['exeName'] as String?,
+            windowTitle: windowTitle,
             at: at,
           ),
         );

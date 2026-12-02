@@ -22,7 +22,7 @@ Any new default must be added here **before** implementation.
 | Screenshot event detail | Interval summary only: input-activity pulses, app/focus switches, idle enters, session events — **no** key/mouse content, **no** fabricated click counters |
 | Task productivity | Average of that task’s screenshot productivity scores for the filtered day (when screenshots exist) |
 | Keystroke content | **Never** recorded |
-| Window titles | **Not stored** in the current vertical slice (process name only) |
+| Window titles | **Off by default**; macOS collects titles only when organization policy permits; Windows remains process-name-only |
 | Clipboard / passwords | **Never** collected |
 | Application tracking | Foreground app + permitted window metadata |
 | Storage | Each interval capture makes one signing request that returns short-lived PUT and GET URLs, followed by one direct S3 PUT. Keys are `users/{stable_public_user_id}/YYYY-MM-DD/{uuid}.png`; the signer maps verified identities to stable readable IDs such as `user1`, never the portal UID. Screenshots are associated with both user ID and local session ID in Drift. The gallery queries local records by signed-in user and fetches the linked S3 object through a refreshed signed URL. Store the latest signed URL for display and refresh it only when expired. Do not retry older captures automatically on startup. Image files are not retained locally for new captures. |
@@ -59,4 +59,12 @@ User-configurable exclusion list (process name / app id). While excluded app is 
 
 ## Changing policies
 
-Runtime updates via settings → native `updatePolicies` where safe; otherwise apply on next start. Document behavior per setting in settings UI copy.
+Organization rules are read automatically from `GET tracker/settings` on sign-in,
+session restore, tracking start, and every minute while signed in. Failed reads use
+the last cached rules with bounded retry backoff; HTTP 401 waits for a new login.
+Remote fields are merged into `app_settings` without changing onboarding or tray
+preferences. Screenshot intervals accept 1 through 240 minutes, not just UI options.
+Runtime changes apply without restarting tracking. Disabled screenshots clear their
+schedule; attendance/segment updates continue independently. Idle inclusion affects
+active-time and productivity reporting. Window titles are collected only with
+explicit organization permission on supported native engines.

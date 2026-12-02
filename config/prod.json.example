@@ -4,5 +4,6 @@
   "API_BASE_URL": "https://dev.kodextech.com/WorkInsight-Backend-PHP/api/",
   "S3_SIGNING_API_BASE_URL": "https://uploader.workinsight.net/api/",
   "ENABLE_GOOGLE_AUTH": "false",
+  "ENABLE_REMOTE_POLICY_SYNC": "true",
   "ENABLE_LOCAL_DEV_AUTH": "false"
 }

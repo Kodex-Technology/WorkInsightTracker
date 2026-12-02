@@ -6,6 +6,7 @@ class SessionClock {
   Duration active = Duration.zero;
   Duration idle = Duration.zero;
   Duration paused = Duration.zero;
+  bool excludeIdleFromActive = true;
 
   TrackingStatus _status = TrackingStatus.stopped;
   DateTime? _segmentStarted;
@@ -60,7 +61,11 @@ class SessionClock {
       case TrackingStatus.initializing:
         active += delta;
       case TrackingStatus.idle:
-        idle += delta;
+        if (excludeIdleFromActive) {
+          idle += delta;
+        } else {
+          active += delta;
+        }
       case TrackingStatus.paused:
         paused += delta;
       case TrackingStatus.stopped:

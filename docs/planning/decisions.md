@@ -1,5 +1,14 @@
 # Architecture decisions
 
+## Organization Policy Reads and Title Permission (2026-12-02)
+
+Authenticated policy reads are independent of the legacy write flag. The tracking
+controller owns auth-driven refresh, single-flight requests, cache merge, and
+backoff. The existing shared MethodChannel policy contract gains an optional
+`collectWindowTitles` field, default false. macOS reads titles through Accessibility
+only when permitted; Windows currently ignores this field and remains app-only.
+No Windows native changes or new user-facing organization settings are introduced.
+
 ## ADR-001 — Single Flutter app (defer packages)
 
 **Decision:** Start as one Flutter application with layered folders; extract packages only if boundaries hurt after M3.  

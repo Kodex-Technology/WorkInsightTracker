@@ -2,25 +2,29 @@
 
 ## Current (active)
 
-Runtime mode and API endpoint are loaded from `.env` for development and `.env.production` for production. Production builds select the file with `--dart-define=APP_ENV=production` (`AppEnv`).
+Runtime mode and API endpoint are loaded from `.env` for development and `.env.production` for production. macOS releases compile non-secret production config with `--dart-define-from-file=.env.production` through `make create-dmg`; runtime files still take precedence (`AppEnv`).
 
-| Mode | Local dev login | Local admin testing | Google / Firebase |
-|---|---|---|---|
-| **development** (default) | Enabled | Enabled (`admin@witrack.local`) | **Deferred — not active** |
-| **production** | Disabled | Disabled (fail closed) | Deferred |
+| Mode | Portal login | Local dev login | Local admin testing | Google / Firebase |
+|---|---|---|---|---|
+| **development** (default) | Enabled | Enabled | Enabled (`admin@witrack.local`) | **Deferred — not active** |
+| **production** | Enabled | Disabled | Disabled | Deferred |
 
-Release builds must pass `WITRACK_ENV=production`.
+The login screen offers **Login With Portal** in both environments. This calls
+`POST tracker/generate-token` on the configured PHP API, opens the returned
+portal URL in the browser, and handles the `witrack://` callback. Portal login
+must not be gated by the flags for local development identities.
 
 ### Development identities
 
 - `dev@witrack.local` — standard local user
 - `admin@witrack.local` — Development Admin (local policy testing)
 
-Session: SharedPreferences user id + Drift `users` row. Logout clears the session key.
+Session: SharedPreferences user id/token + Drift `users` row. Logout clears the session.
 
 ## Deferred (dynamic when re-enabled)
 
-Google OAuth / Firebase / portal auth are **not wired** into the desktop app for now.
+Google OAuth / Firebase are **not wired** into the desktop app for now. Portal
+authentication is active and uses backend-provided user data.
 
 When re-enabled with a real backend:
 

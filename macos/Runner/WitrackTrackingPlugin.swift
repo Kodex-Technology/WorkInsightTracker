@@ -37,7 +37,8 @@ final class WitrackTrackingPlugin: NSObject {
       if let args = call.arguments as? [String: Any] {
         let idle = args["idleThresholdSeconds"] as? Int ?? 300
         let autoPause = args["autoPauseOnIdle"] as? Bool ?? false
-        engine.updatePolicies(idleThresholdSeconds: idle, autoPauseOnIdle: autoPause)
+        let titles = args["collectWindowTitles"] as? Bool ?? false
+        engine.updatePolicies(idleThresholdSeconds: idle, autoPauseOnIdle: autoPause, collectWindowTitles: titles)
       }
       result(nil)
     case "captureDisplays":
@@ -192,6 +193,8 @@ private final class MacTrackingEngine {
   private var secondsSinceLastInput = 0
   private var idleThresholdSeconds = 300
   private var autoPauseOnIdle = false
+  private var collectWindowTitles = false
+  private var windowTitle = ""
 
   func start() -> Bool {
     lock.lock()
@@ -244,17 +247,19 @@ private final class MacTrackingEngine {
     return status.rawValue
   }
 
-  func updatePolicies(idleThresholdSeconds: Int, autoPauseOnIdle: Bool) {
+  func updatePolicies(idleThresholdSeconds: Int, autoPauseOnIdle: Bool, collectWindowTitles: Bool) {
     lock.lock()
     self.idleThresholdSeconds = max(1, idleThresholdSeconds)
     self.autoPauseOnIdle = autoPauseOnIdle
+    self.collectWindowTitles = collectWindowTitles
+    if !collectWindowTitles { windowTitle = "" }
     lock.unlock()
   }
 
   func poll() -> [String: Any] {
     lock.lock()
     defer { lock.unlock() }
-    return [
+    var snapshot: [String: Any] = [
       "atMs": Int(Date().timeIntervalSince1970 * 1000),
       "status": status.rawValue,
       "secondsSinceLastInput": secondsSinceLastInput,
@@ -262,6 +267,8 @@ private final class MacTrackingEngine {
       "foregroundApp": foregroundApp,
       "exeName": foregroundExe,
     ]
+    if collectWindowTitles { snapshot["windowTitle"] = windowTitle }
+    return snapshot
   }
 
   func permissionStatus() -> [String: Any] {
@@ -336,6 +343,9 @@ private final class MacTrackingEngine {
     secondsSinceLastInput = idle
     foregroundApp = app.name
     foregroundExe = app.bundle
+    if collectWindowTitles {
+      windowTitle = currentWindowTitle()
+    }
     if status == .tracking && idle >= idleThresholdSeconds {
       status = .idle
     } else if status == .idle && idle < 10 {
@@ -367,5 +377,16 @@ private final class MacTrackingEngine {
       )
     }
     return ("Unknown", "")
+  }
+
+  private func currentWindowTitle() -> String {
+    guard let app = NSWorkspace.shared.frontmostApplication else { return "" }
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    var focused: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+          let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return "" }
+    var title: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXTitleAttribute as CFString, &title) == .success else { return "" }
+    return title as? String ?? ""
   }
 }

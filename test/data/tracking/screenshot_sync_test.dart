@@ -49,6 +49,7 @@ class _Engine implements TrackingEngine {
   Future<void> updatePolicies({
     required int idleThresholdSeconds,
     required bool autoPauseOnIdle,
+    bool collectWindowTitles = false,
   }) async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

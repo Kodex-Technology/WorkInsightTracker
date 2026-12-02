@@ -23,10 +23,12 @@ class ForegroundAppEvent {
     required this.appName,
     required this.at,
     this.exeName,
+    this.windowTitle,
   });
 
   final String appName;
   final String? exeName;
+  final String? windowTitle;
   final DateTime at;
 }
 
@@ -82,6 +84,7 @@ abstract class TrackingEngine {
   Future<void> updatePolicies({
     required int idleThresholdSeconds,
     required bool autoPauseOnIdle,
+    bool collectWindowTitles = false,
   });
   Future<List<CapturedDisplayImage>> captureDisplays();
   Future<PermissionStatusSnapshot> permissionStatus();

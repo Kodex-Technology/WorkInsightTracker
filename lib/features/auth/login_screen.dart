@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/core/constants/app_constants.dart';
 import 'package:witrack/core/widgets/witrack_mark.dart';
 import 'package:witrack/features/auth/auth_controller.dart';
@@ -281,91 +280,40 @@ class LoginScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          AppEnv.isDevelopment
-              ? 'Development mode is active with local developer identities.'
-              : 'Production authorization gateway required.',
+          'Continue in your browser to sign in with WorkInsight.',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: 32),
 
-        if (AppEnv.allowLocalDevAuth) ...[
-          SizedBox(
-            height: 50,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: FilledButton.icon(
-                onPressed: auth.isLoading
-                    ? null
-                    : () => ref
-                          .read(authControllerProvider.notifier)
-                          .signInWithPortal(),
-                icon: auth.isLoading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.arrow_forward_rounded, size: 18),
-                label: const Text(
-                  'Login With Portal',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
+        SizedBox(
+          height: 50,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: FilledButton.icon(
+              onPressed: auth.isLoading
+                  ? null
+                  : () => ref
+                        .read(authControllerProvider.notifier)
+                        .signInWithPortal(),
+              icon: auth.isLoading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.arrow_forward_rounded, size: 18),
+              label: const Text(
+                'Login With Portal',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
             ),
           ),
-
-          // if (AppEnv.allowLocalAdminTesting) ...[
-          //   const SizedBox(height: 14),
-          //   SizedBox(
-          //     height: 48,
-          //     child: MouseRegion(
-          //       cursor: SystemMouseCursors.click,
-          //       child: OutlinedButton.icon(
-          //         onPressed: auth.isLoading
-          //             ? null
-          //             : () => ref
-          //                 .read(authControllerProvider.notifier)
-          //                 .signInLocalAdmin(),
-          //         icon: const Icon(
-          //           Icons.admin_panel_settings_outlined,
-          //           size: 18,
-          //         ),
-          //         label: const Text(
-          //           'Development Admin Portal',
-          //           style: TextStyle(
-          //             fontSize: 14,
-          //             fontWeight: FontWeight.w600,
-          //           ),
-          //         ),
-          //       ),
-          //     ),
-          //   ),
-          // ],
-        ] else ...[
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.errorContainer.withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: theme.colorScheme.error.withValues(alpha: 0.3),
-              ),
-            ),
-            child: Text(
-              'Fail closed: configure a production identity provider.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.error,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
+        ),
 
         if (auth.error != null) ...[
           const SizedBox(height: 16),

@@ -15,4 +15,9 @@
 
 ## Privacy
 
-Window titles can contain secrets (email subjects, filenames). Prefer exclusions and clear user disclosure. Default: store titles; allow setting to disable titles.
+Window titles can contain secrets (email subjects, filenames). Prefer exclusions
+and clear user disclosure. Default: do not collect titles. macOS reads the focused
+window title through Accessibility only when `collect_window_titles` is true and
+stores it as a `window_title` session event. Permission denial yields no title.
+Windows currently collects application/process identity only and ignores the
+title policy; enabling title collection there requires a future native change.

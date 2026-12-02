@@ -49,15 +49,16 @@ class SessionRepository {
     required int idleMs,
     required int pausedMs,
   }) async {
-    await (_db.update(_db.trackingSessions)
-          ..where((t) => t.id.equals(sessionId)))
+    await (_db.update(
+      _db.trackingSessions,
+    )..where((t) => t.id.equals(sessionId)))
         .write(
-          TrackingSessionsCompanion(
-            activeMs: Value(activeMs),
-            idleMs: Value(idleMs),
-            pausedMs: Value(pausedMs),
-          ),
-        );
+      TrackingSessionsCompanion(
+        activeMs: Value(activeMs),
+        idleMs: Value(idleMs),
+        pausedMs: Value(pausedMs),
+      ),
+    );
   }
 
   Future<void> completeSession({
@@ -68,17 +69,18 @@ class SessionRepository {
     DateTime? endedAt,
   }) async {
     final now = (endedAt ?? DateTime.now()).toUtc();
-    await (_db.update(_db.trackingSessions)
-          ..where((t) => t.id.equals(sessionId)))
+    await (_db.update(
+      _db.trackingSessions,
+    )..where((t) => t.id.equals(sessionId)))
         .write(
-          TrackingSessionsCompanion(
-            state: const Value('stopped'),
-            endedAt: Value(now),
-            activeMs: Value(activeMs),
-            idleMs: Value(idleMs),
-            pausedMs: Value(pausedMs),
-          ),
-        );
+      TrackingSessionsCompanion(
+        state: const Value('stopped'),
+        endedAt: Value(now),
+        activeMs: Value(activeMs),
+        idleMs: Value(idleMs),
+        pausedMs: Value(pausedMs),
+      ),
+    );
     await addEvent(sessionId: sessionId, type: 'stopped', at: now);
   }
 
@@ -137,10 +139,9 @@ class SessionRepository {
     required String sessionId,
     required DateTime at,
   }) async {
-    final open = await (_db.select(_db.appUsageIntervals)
-          ..where(
-            (t) => t.sessionId.equals(sessionId) & t.endedAt.isNull(),
-          ))
+    final open = await (_db.select(
+      _db.appUsageIntervals,
+    )..where((t) => t.sessionId.equals(sessionId) & t.endedAt.isNull()))
         .get();
     for (final row in open) {
       await (_db.update(_db.appUsageIntervals)
@@ -165,10 +166,9 @@ class SessionRepository {
     required String sessionId,
     required DateTime at,
   }) async {
-    final open = await (_db.select(_db.idleIntervals)
-          ..where(
-            (t) => t.sessionId.equals(sessionId) & t.endedAt.isNull(),
-          ))
+    final open = await (_db.select(
+      _db.idleIntervals,
+    )..where((t) => t.sessionId.equals(sessionId) & t.endedAt.isNull()))
         .get();
     for (final row in open) {
       await (_db.update(_db.idleIntervals)..where((t) => t.id.equals(row.id)))
@@ -228,6 +228,8 @@ class SessionRepository {
     required String sessionId,
     required DateTime windowStart,
     required DateTime windowEnd,
+    bool excludeIdleFromActive = true,
+    int idleThresholdSeconds = 300,
   }) async {
     final start = windowStart.toUtc();
     final end = windowEnd.toUtc();
@@ -262,7 +264,15 @@ class SessionRepository {
           ..orderBy([(t) => OrderingTerm.asc(t.startedAt)]))
         .get();
 
-    final active = samples.where((s) => s.isActiveSignal).length;
+    final inputPulses = samples.where((sample) => sample.isActiveSignal).length;
+    final active = samples
+        .where(
+          (sample) =>
+              sample.isActiveSignal ||
+              (!excludeIdleFromActive &&
+                  sample.secondsSinceLastInput >= idleThresholdSeconds),
+        )
+        .length;
     final total = samples.length;
     final idleEnters = events.where((e) => e.type == 'state:idle').length;
 
@@ -277,11 +287,7 @@ class SessionRepository {
 
     final detail = <ProductivityEvent>[
       for (final e in events)
-        ProductivityEvent(
-          at: e.at,
-          type: e.type,
-          label: e.payload,
-        ),
+        ProductivityEvent(at: e.at, type: e.type, label: e.payload),
       for (final app in apps)
         ProductivityEvent(
           at: app.startedAt,
@@ -291,13 +297,14 @@ class SessionRepository {
     ]..sort((a, b) => a.at.compareTo(b.at));
 
     // Cap detail list for UI/storage size — keep newest-most of the window.
-    final capped = detail.length > 80 ? detail.sublist(detail.length - 80) : detail;
+    final capped =
+        detail.length > 80 ? detail.sublist(detail.length - 80) : detail;
 
     return ScreenshotProductivity(
       percent: productivityPercent(activeSamples: active, totalSamples: total),
       activeSamples: active,
       totalSamples: total,
-      inputPulses: active,
+      inputPulses: inputPulses,
       appSwitches: apps.length,
       idleEnters: idleEnters,
       windowStart: start,

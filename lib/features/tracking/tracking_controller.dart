@@ -38,6 +38,7 @@ class TrackingUiState {
     this.activityPercent,
     this.lastScreenshotAt,
     this.nextScreenshotAt,
+    this.screenshotEnabled = true,
     this.todayTracked = Duration.zero,
     this.errorMessage,
   });
@@ -58,6 +59,7 @@ class TrackingUiState {
   final double? activityPercent;
   final DateTime? lastScreenshotAt;
   final DateTime? nextScreenshotAt;
+  final bool screenshotEnabled;
   final Duration todayTracked;
   final String? errorMessage;
 
@@ -80,12 +82,14 @@ class TrackingUiState {
     double? activityPercent,
     DateTime? lastScreenshotAt,
     DateTime? nextScreenshotAt,
+    bool? screenshotEnabled,
     Duration? todayTracked,
     String? errorMessage,
     bool clearSession = false,
     bool clearError = false,
     bool clearTask = false,
     bool clearProject = false,
+    bool clearNextScreenshot = false,
   }) {
     return TrackingUiState(
       status: status ?? this.status,
@@ -104,7 +108,10 @@ class TrackingUiState {
       isActiveSignal: isActiveSignal ?? this.isActiveSignal,
       activityPercent: activityPercent ?? this.activityPercent,
       lastScreenshotAt: lastScreenshotAt ?? this.lastScreenshotAt,
-      nextScreenshotAt: nextScreenshotAt ?? this.nextScreenshotAt,
+      screenshotEnabled: screenshotEnabled ?? this.screenshotEnabled,
+      nextScreenshotAt: clearNextScreenshot
+          ? null
+          : (nextScreenshotAt ?? this.nextScreenshotAt),
       todayTracked: todayTracked ?? this.todayTracked,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -117,6 +124,11 @@ class TrackingController extends Notifier<TrackingUiState> {
   Timer? _uiTicker;
   Timer? _consoleSummaryTimer;
   Timer? _policyRefreshTimer;
+  Future<void>? _policyRequest;
+  DateTime? _nextPolicyRefresh;
+  String? _rejectedPolicyToken;
+  int _policyFailures = 0;
+  bool _disposed = false;
   Timer? _uploadRetryTimer;
   bool _intervalBusy = false;
   bool _uploadProcessBusy = false;
@@ -135,6 +147,7 @@ class TrackingController extends Notifier<TrackingUiState> {
   DateTime? _trackingStartedAt;
   DateTime? _productivityWindowStart;
   int _activeBuckets = 0;
+  int _idleBuckets = 0;
   int _totalBuckets = 0;
   TrackingSettings _settings = const TrackingSettings();
 
@@ -152,6 +165,9 @@ class TrackingController extends Notifier<TrackingUiState> {
         );
       }
       if (token?.isNotEmpty != true) {
+        _policyRefreshTimer?.cancel();
+        _nextPolicyRefresh = null;
+        _rejectedPolicyToken = null;
         if (_uploadsPausedForAuth) _signedOutAfterUnauthorized = true;
         return;
       }
@@ -159,6 +175,10 @@ class TrackingController extends Notifier<TrackingUiState> {
           previous?.user?.id == next.user?.id) {
         return;
       }
+      _rejectedPolicyToken = null;
+      _policyFailures = 0;
+      _nextPolicyRefresh = null;
+      unawaited(reloadSettings());
       if (!_uploadsPausedForAuth ||
           token != _pausedUploaderToken ||
           _signedOutAfterUnauthorized) {
@@ -201,11 +221,7 @@ class TrackingController extends Notifier<TrackingUiState> {
         tokenPresent: user?.token?.isNotEmpty == true,
       );
     }
-    _settings = await _loadTrackingSettings();
-    await _engine.updatePolicies(
-      idleThresholdSeconds: _settings.idleThresholdMinutes * 60,
-      autoPauseOnIdle: _settings.autoPauseOnIdle,
-    );
+    await reloadSettings();
     unawaited(_processPendingUploads());
     if (user != null) {
       final today = await ref
@@ -426,6 +442,7 @@ class TrackingController extends Notifier<TrackingUiState> {
         );
     _sessionId = sessionId;
     _activeBuckets = 0;
+    _idleBuckets = 0;
     _totalBuckets = 0;
     _productivityWindowStart = now.toUtc();
     _clock.start(now);
@@ -460,29 +477,124 @@ class TrackingController extends Notifier<TrackingUiState> {
   }
 
   Future<void> reloadSettings() async {
-    _settings = await _loadTrackingSettings();
-    await _engine.updatePolicies(
-      idleThresholdSeconds: _settings.idleThresholdMinutes * 60,
-      autoPauseOnIdle: _settings.autoPauseOnIdle,
-    );
-    _rescheduleScreenshots();
+    final pending = _policyRequest;
+    if (pending != null) {
+      await pending;
+      if (!_disposed &&
+          _rejectedPolicyToken !=
+              ref.read(authControllerProvider).user?.token &&
+          _policyRequestToken != ref.read(authControllerProvider).user?.token) {
+        await reloadSettings();
+      }
+      return;
+    }
+    final request = _loadTrackingSettings();
+    _policyRequest = request;
+    try {
+      await request;
+    } finally {
+      _policyRequest = null;
+    }
   }
 
-  Future<TrackingSettings> _loadTrackingSettings() async {
+  String? _policyRequestToken;
+
+  Future<void> _loadTrackingSettings() async {
     final repository = ref.read(settingsRepositoryProvider);
-    final user = ref.read(authControllerProvider).user;
-    if (user?.token?.isNotEmpty == true) {
+    final token = ref.read(authControllerProvider).user?.token;
+    _policyRequestToken = token;
+    _policyRefreshTimer?.cancel();
+    var next = await repository.load();
+    var source = await repository.hasCachedPolicy() ? 'cache' : 'defaults';
+    if (token?.isNotEmpty == true &&
+        token != _rejectedPolicyToken &&
+        !(_policyFailures > 0 &&
+            _nextPolicyRefresh?.isAfter(DateTime.now()) == true)) {
       try {
-        final remote = await repository.loadRemote(token: user!.token!);
-        if (remote != null) return remote;
+        final remote = await repository.loadRemote(token: token!);
+        if (_disposed ||
+            ref.read(authControllerProvider).user?.token != token) {
+          return;
+        }
+        if (remote == null) {
+          throw const FormatException('No organization policy');
+        }
+        next = await repository.cacheRemote(remote);
+        source = 'server';
+        _policyFailures = 0;
       } catch (error) {
-        developer.log(
-          'Could not load tracker preferences from API: $error',
-          name: 'witrack.settings',
+        if (_disposed ||
+            ref.read(authControllerProvider).user?.token != token) {
+          return;
+        }
+        _policyFailures = (_policyFailures + 1).clamp(1, 4);
+        if (repository.lastRemoteStatus == 401) _rejectedPolicyToken = token;
+        // ignore: avoid_print
+        print(
+          '[witrack.settings] fetch failed type=${error.runtimeType} '
+          'status=${repository.lastRemoteStatus ?? 'network'} source=$source',
         );
       }
     }
-    return repository.load();
+    if (_disposed || ref.read(authControllerProvider).user?.token != token) {
+      return;
+    }
+    final changed =
+        next.screenshotEnabled != _settings.screenshotEnabled ||
+        next.screenshotIntervalMinutes != _settings.screenshotIntervalMinutes ||
+        next.idleThresholdMinutes != _settings.idleThresholdMinutes ||
+        next.autoPauseOnIdle != _settings.autoPauseOnIdle ||
+        next.excludeIdleFromActive != _settings.excludeIdleFromActive ||
+        next.collectWindowTitles != _settings.collectWindowTitles ||
+        next.notifyOnScreenshot != _settings.notifyOnScreenshot;
+    final scheduleChanged =
+        next.screenshotEnabled != _settings.screenshotEnabled ||
+        next.screenshotIntervalMinutes != _settings.screenshotIntervalMinutes;
+    _clock.tick(DateTime.now());
+    _clock.excludeIdleFromActive = next.excludeIdleFromActive;
+    _settings = next;
+    state = state.copyWith(screenshotEnabled: next.screenshotEnabled);
+    if (_sessionId != null) {
+      state = state.copyWith(
+        active: _clock.active,
+        idle: _clock.idle,
+        paused: _clock.paused,
+        activityPercent: _liveProductivity,
+      );
+    }
+    try {
+      await _engine.updatePolicies(
+        idleThresholdSeconds: next.idleThresholdMinutes * 60,
+        autoPauseOnIdle: next.autoPauseOnIdle,
+        collectWindowTitles: next.collectWindowTitles,
+      );
+    } catch (error) {
+      // ignore: avoid_print
+      print(
+        '[witrack.settings] native policy update failed type=${error.runtimeType}',
+      );
+    }
+    if (_disposed) return;
+    if (scheduleChanged) _rescheduleScreenshots();
+    if (token?.isNotEmpty == true && token != _rejectedPolicyToken) {
+      final delay = Duration(minutes: 1 << (_policyFailures - 1).clamp(0, 3));
+      _nextPolicyRefresh = DateTime.now().add(delay);
+      _policyRefreshTimer = Timer(delay, () {
+        _nextPolicyRefresh = null;
+        unawaited(reloadSettings());
+      });
+    } else {
+      _nextPolicyRefresh = null;
+    }
+    // ignore: avoid_print
+    print(
+      '[witrack.settings] source=$source changed=$changed '
+      'interval=${next.screenshotIntervalMinutes} enabled=${next.screenshotEnabled} '
+      'idle=${next.idleThresholdMinutes} autoPause=${next.autoPauseOnIdle} '
+      'excludeIdle=${next.excludeIdleFromActive} titles=${next.collectWindowTitles} '
+      'notify=${next.notifyOnScreenshot} '
+      'nextRefresh=${_nextPolicyRefresh?.toIso8601String() ?? 'sign_in_required'}',
+    );
   }
 
   Future<void> start() async {
@@ -498,6 +610,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       clearError: true,
     );
     try {
+      await reloadSettings();
       final workspaceId =
           state.workspaceId ??
           await ref
@@ -515,6 +628,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       _attendanceSessionId = sessionId;
       _trackingStartedAt = DateTime.now();
       _activeBuckets = 0;
+      _idleBuckets = 0;
       _totalBuckets = 0;
       _productivityWindowStart = DateTime.now().toUtc();
       _clock.start(DateTime.now());
@@ -566,7 +680,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     if (!state.status.canPause) return;
     await _engine.pause();
     _consoleSummaryTimer?.cancel();
-    state = state.copyWith(nextScreenshotAt: null);
+    state = state.copyWith(clearNextScreenshot: true);
   }
 
   Future<void> resume() async {
@@ -667,6 +781,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       activityPercent: state.activityPercent,
       todayTracked: state.todayTracked,
       lastScreenshotAt: state.lastScreenshotAt,
+      screenshotEnabled: _settings.screenshotEnabled,
     );
   }
 
@@ -683,55 +798,15 @@ class TrackingController extends Notifier<TrackingUiState> {
 
   void _rescheduleScreenshots() {
     _consoleSummaryTimer?.cancel();
-    _policyRefreshTimer?.cancel();
+    state = state.copyWith(clearNextScreenshot: true);
     if (_sessionId != null && state.status.isRunning) {
       final interval = Duration(
-        minutes: _settings.screenshotIntervalMinutes.clamp(1, 15),
+        minutes: _settings.screenshotIntervalMinutes.clamp(1, 240),
       );
-      state = state.copyWith(nextScreenshotAt: DateTime.now().add(interval));
-      _consoleSummaryTimer = Timer.periodic(
-        interval,
-        (_) => _onTrackingInterval(),
-      );
-      _policyRefreshTimer = Timer.periodic(
-        const Duration(minutes: 1),
-        (_) => _refreshOrganizationPolicy(),
-      );
-    }
-    if (!_settings.screenshotEnabled) {
-      state = state.copyWith(nextScreenshotAt: null);
-    }
-  }
-
-  Future<void> _refreshOrganizationPolicy() async {
-    final user = ref.read(authControllerProvider).user;
-    if (user?.token?.isNotEmpty != true) return;
-    try {
-      final next = await ref
-          .read(settingsRepositoryProvider)
-          .loadRemote(token: user!.token!);
-      if (next == null) return;
-      final changed =
-          next.screenshotEnabled != _settings.screenshotEnabled ||
-          next.screenshotIntervalMinutes !=
-              _settings.screenshotIntervalMinutes ||
-          next.idleThresholdMinutes != _settings.idleThresholdMinutes ||
-          next.autoPauseOnIdle != _settings.autoPauseOnIdle ||
-          next.excludeIdleFromActive != _settings.excludeIdleFromActive ||
-          next.collectWindowTitles != _settings.collectWindowTitles ||
-          next.notifyOnScreenshot != _settings.notifyOnScreenshot;
-      if (!changed) return;
-      _settings = next;
-      await _engine.updatePolicies(
-        idleThresholdSeconds: next.idleThresholdMinutes * 60,
-        autoPauseOnIdle: next.autoPauseOnIdle,
-      );
-      _rescheduleScreenshots();
-    } catch (error) {
-      developer.log(
-        'Organization tracker policy refresh failed: $error',
-        name: 'witrack.settings',
-      );
+      if (_settings.screenshotEnabled) {
+        state = state.copyWith(nextScreenshotAt: DateTime.now().add(interval));
+      }
+      _consoleSummaryTimer = Timer(interval, _onTrackingInterval);
     }
   }
 
@@ -785,12 +860,13 @@ class TrackingController extends Notifier<TrackingUiState> {
       // future attendance updates.
       if (_sessionId != null && state.status.isRunning) {
         final interval = Duration(
-          minutes: _settings.screenshotIntervalMinutes.clamp(1, 15),
+          minutes: _settings.screenshotIntervalMinutes.clamp(1, 240),
         );
         state = state.copyWith(
           nextScreenshotAt: _settings.screenshotEnabled
               ? DateTime.now().add(interval)
               : null,
+          clearNextScreenshot: !_settings.screenshotEnabled,
         );
         _consoleSummaryTimer?.cancel();
         _consoleSummaryTimer = Timer(interval, _onTrackingInterval);
@@ -833,6 +909,7 @@ class TrackingController extends Notifier<TrackingUiState> {
         );
     _sessionId = nextId;
     _activeBuckets = 0;
+    _idleBuckets = 0;
     _totalBuckets = 0;
     _productivityWindowStart = at.toUtc();
     await ref
@@ -875,6 +952,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     final sessionId = _sessionId;
     if (sessionId == null) return;
     if (!state.status.isRunning) return;
+    if (!_settings.screenshotEnabled) return;
     try {
       final images = await _engine.captureDisplays();
       // ignore: avoid_print
@@ -893,6 +971,8 @@ class TrackingController extends Notifier<TrackingUiState> {
             sessionId: sessionId,
             windowStart: windowStart,
             windowEnd: windowEnd,
+            excludeIdleFromActive: _settings.excludeIdleFromActive,
+            idleThresholdSeconds: _settings.idleThresholdMinutes * 60,
           );
       final productivityMeta = productivity.toJson();
       DateTime? last;
@@ -1269,21 +1349,24 @@ class TrackingController extends Notifier<TrackingUiState> {
       _rescheduleScreenshots();
     } else {
       _consoleSummaryTimer?.cancel();
+      state = state.copyWith(clearNextScreenshot: true);
     }
   }
 
   void _onSample(ActivitySampleEvent event) {
     if (_sessionId == null) return;
     _totalBuckets += 1;
-    if (event.isActiveSignal) _activeBuckets += 1;
-    final percent = _totalBuckets == 0
-        ? 0.0
-        : (_activeBuckets / _totalBuckets) * 100.0;
+    if (event.isActiveSignal) {
+      _activeBuckets += 1;
+    } else if (event.secondsSinceLastInput >=
+        _settings.idleThresholdMinutes * 60) {
+      _idleBuckets += 1;
+    }
     state = state.copyWith(
       secondsSinceLastInput: event.secondsSinceLastInput,
       isActiveSignal: event.isActiveSignal,
       currentApp: event.foregroundApp ?? state.currentApp,
-      activityPercent: percent,
+      activityPercent: _liveProductivity,
     );
     unawaited(
       ref
@@ -1298,8 +1381,27 @@ class TrackingController extends Notifier<TrackingUiState> {
     );
   }
 
+  double get _liveProductivity => _totalBuckets == 0
+      ? 0.0
+      : ((_activeBuckets +
+                    (_settings.excludeIdleFromActive ? 0 : _idleBuckets)) /
+                _totalBuckets) *
+            100.0;
+
   void _onApp(ForegroundAppEvent event) {
     if (_sessionId == null) return;
+    if (_settings.collectWindowTitles &&
+        event.windowTitle?.isNotEmpty == true) {
+      unawaited(
+        ref
+            .read(sessionRepositoryProvider)
+            .addEvent(
+              sessionId: _sessionId!,
+              type: 'window_title',
+              payload: event.windowTitle!,
+            ),
+      );
+    }
     state = state.copyWith(currentApp: event.appName);
     unawaited(
       ref
@@ -1356,7 +1458,6 @@ class TrackingController extends Notifier<TrackingUiState> {
   void _stopTicker() {
     _uiTicker?.cancel();
     _consoleSummaryTimer?.cancel();
-    _policyRefreshTimer?.cancel();
     _uploadRetryTimer?.cancel();
     _uiTicker = null;
   }
@@ -1376,6 +1477,7 @@ class TrackingController extends Notifier<TrackingUiState> {
   }
 
   Future<void> _disposeInternal() async {
+    _disposed = true;
     // Best-effort finalize if provider tears down mid-session (logout/crash path).
     if (_sessionId != null) {
       try {

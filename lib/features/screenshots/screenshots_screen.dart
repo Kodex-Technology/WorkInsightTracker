@@ -271,7 +271,9 @@ class ScreenshotsScreen extends ConsumerWidget {
     final projects = ref.watch(screenshotProjectsProvider);
     final tasks = ref.watch(screenshotTasksProvider(filter.projectId));
     final isRunning = ref.watch(
-      trackingControllerProvider.select((s) => s.status.isRunning),
+      trackingControllerProvider.select(
+        (state) => state.status.isRunning && state.screenshotEnabled,
+      ),
     );
     final theme = Theme.of(context);
     final dayLabel = DateFormat('EEE, MMM d');
@@ -590,9 +592,8 @@ class _ScreenshotCard extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    DateFormat(
-                      'MMM d · HH:mm:ss',
-                    ).format(row.takenAt.toLocal()),
+                    DateFormat('MMM d · HH:mm:ss')
+                        .format(row.takenAt.toLocal()),
                     style: theme.textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
