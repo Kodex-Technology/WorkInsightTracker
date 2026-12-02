@@ -90,3 +90,8 @@
 **Why:** The portal needs durable user-scoped screenshot/session metadata and attendance updates. S3 paths use the validated token subject while database ownership remains server-controlled.
 **Date:** 2026-11-30
 
+## ADR-016 — Self-contained macOS releases and startup failure boundary
+
+**Decision:** Compile non-secret production config into macOS releases while retaining runtime-file precedence. Guard startup, framework, and uncaught async failures with a provider-independent error screen and sanitized diagnostics. Package a verified drag-install DMG; default to ad-hoc signing and optionally use Developer ID plus notarization through external Keychain profiles.
+**Why:** An installed app cannot depend on the source checkout's dotenv file. Configuration failures must remain readable before providers initialize; ad-hoc signing must never be presented as Gatekeeper-approved distribution.
+**Date:** 2026-12-02

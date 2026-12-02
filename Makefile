@@ -7,7 +7,7 @@ FLUTTER := $(shell if [ -x "$(FVM_BIN)" ]; then echo '$(FVM_BIN) flutter'; elif 
 
 BUILD_DIR := build/macos/Build/Products/Release
 DIST_DIR := dist
-DMG_NAME := Witrack.dmg
+DMG_NAME ?= WorkInsightTracker.dmg
 DMG_PATH := $(DIST_DIR)/$(DMG_NAME)
 
 .PHONY: help install cleare clean run-mac create-dmg
@@ -34,13 +34,6 @@ run-mac:
 	$(FLUTTER) run -d macos $(if $(wildcard .env),--dart-define-from-file=.env)
 
 create-dmg:
-	$(FLUTTER) build macos --release
-	@mkdir -p $(DIST_DIR)
-	@APP_BUNDLE="$$(find "$(BUILD_DIR)" -maxdepth 1 -type d -name '*.app' | head -n 1)"; \
-	if [ -z "$$APP_BUNDLE" ]; then \
-		echo "No .app bundle found in $(BUILD_DIR)."; \
-		exit 1; \
-	fi; \
-	rm -f "$(DMG_PATH)"; \
-	hdiutil create -volname "Witrack" -srcfolder "$$APP_BUNDLE" -ov -format UDZO "$(DMG_PATH)"
-	@echo "DMG created at $(DMG_PATH)"
+	@python3 tool/validate_release_config.py .env.production
+	$(FLUTTER) build macos --release --dart-define-from-file=.env.production
+	@bash tool/create_dmg.sh "$(BUILD_DIR)" "$(DMG_PATH)"
