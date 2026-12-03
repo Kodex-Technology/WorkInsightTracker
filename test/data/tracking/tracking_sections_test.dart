@@ -16,6 +16,7 @@ import 'package:witrack/data/providers.dart';
 import 'package:witrack/data/screenshots/screenshot_store.dart';
 import 'package:witrack/data/settings/settings_repository.dart';
 import 'package:witrack/data/tracking/tracker_api_controller.dart';
+import 'package:witrack/data/tracking/time_totals.dart';
 import 'package:witrack/domain/tracking/tracking_state.dart';
 import 'package:witrack/features/auth/auth_controller.dart';
 import 'package:witrack/features/tracking/tracking_controller.dart';
@@ -60,6 +61,30 @@ class _Settings extends SettingsRepository {
 
 class _Store extends ScreenshotStore {
   _Store(super.db);
+  bool failFailureWrite = false;
+  @override
+  Future<Uint8List?> readDecrypted(Screenshot row) async =>
+      Uint8List.fromList([1, 2, 3]);
+  @override
+  Future<void> updateUploadStatus({
+    required String id,
+    required String status,
+    String? s3ObjectKey,
+    String? s3Url,
+    DateTime? uploadedAt,
+  }) {
+    if (status == 'failed' && failFailureWrite) {
+      throw StateError('Test disk failure');
+    }
+    return super.updateUploadStatus(
+      id: id,
+      status: status,
+      s3ObjectKey: s3ObjectKey,
+      s3Url: s3Url,
+      uploadedAt: uploadedAt,
+    );
+  }
+
   @override
   Future<Screenshot> persistCapture({
     String? userId,
@@ -154,6 +179,7 @@ class _Engine implements TrackingEngine {
 class _Harness {
   _Harness(WidgetTester tester, {bool autoPause = false}) {
     engine = _Engine(() => now);
+    store = _Store(db);
     api = TrackerApiController(
       client: MockClient((request) async {
         if (request.url.path.endsWith('/tracker/attendance')) {
@@ -163,6 +189,8 @@ class _Harness {
           return http.Response('{}', failAttendance ? 503 : 200);
         }
         if (request.url.path.endsWith('/v1/screenshots/meta')) {
+          signerRequests++;
+          if (uploaderUnauthorized) return http.Response('{}', 401);
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           return http.Response(
             jsonEncode({
@@ -189,7 +217,7 @@ class _Harness {
         settingsRepositoryProvider.overrideWithValue(
           _Settings(db, autoPause: autoPause),
         ),
-        screenshotStoreProvider.overrideWithValue(_Store(db)),
+        screenshotStoreProvider.overrideWithValue(store),
         trackerApiControllerProvider.overrideWithValue(api),
         trackingControllerProvider.overrideWith(
           () => TrackingController(now: () => now),
@@ -214,10 +242,13 @@ class _Harness {
   final attendance = <Map<String, dynamic>>[];
   final metadata = <Map<String, dynamic>>[];
   late final _Engine engine;
+  late final _Store store;
   late final TrackerApiController api;
   late final ProviderContainer container;
   late final TrackingController controller;
   bool failAttendance = false;
+  bool uploaderUnauthorized = false;
+  int signerRequests = 0;
   Completer<http.Response>? blockAttendance;
   Future<void> advance(WidgetTester tester, Duration by) async {
     now = now.add(by);
@@ -250,6 +281,132 @@ void main() {
       loadFiles: false,
     ),
   );
+
+  testWidgets(
+    '401 pauses uploads, keeps tracking alive, retries after five minutes',
+    (tester) async {
+      final harness = _Harness(tester)..uploaderUnauthorized = true;
+      await harness.start(tester);
+      await harness.advance(tester, const Duration(minutes: 1));
+      final rejected = harness.signerRequests;
+      expect(rejected, greaterThan(0));
+      expect(
+        harness.container.read(trackingControllerProvider).status,
+        TrackingStatus.tracking,
+      );
+      expect(
+        harness.container.read(trackingControllerProvider).errorMessage,
+        contains('5 minutes'),
+      );
+      await harness.advance(tester, const Duration(minutes: 4));
+      expect(harness.signerRequests, rejected);
+      harness.uploaderUnauthorized = false;
+      await harness.advance(tester, const Duration(minutes: 1));
+      expect(harness.signerRequests, greaterThan(rejected));
+      expect(harness.metadata, isNotEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failure inside 401 persistence handler is swallowed by upload guard',
+    (tester) async {
+      final harness = _Harness(tester)..uploaderUnauthorized = true;
+      harness.store.failFailureWrite = true;
+      await harness.start(tester);
+      await harness.advance(tester, const Duration(minutes: 1));
+      expect(
+        harness.container.read(trackingControllerProvider).status,
+        TrackingStatus.tracking,
+      );
+      expect(
+        harness.container.read(trackingControllerProvider).errorMessage,
+        contains('5 minutes'),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'six active, two paused, three resumed minutes retain linear accounting',
+    (tester) async {
+      final harness = _Harness(tester);
+      await harness.start(tester);
+      for (var minute = 0; minute < 6; minute++) {
+        await harness.advance(tester, const Duration(minutes: 1));
+      }
+      await harness.controller.pause();
+      await harness.advance(tester, const Duration(minutes: 2));
+      await harness.controller.resume();
+      for (var minute = 0; minute < 3; minute++) {
+        await harness.advance(tester, const Duration(minutes: 1));
+      }
+      await harness.controller.stop();
+      final rows = await harness.db.select(harness.db.trackingSessions).get();
+      expect(
+        rows.fold<int>(0, (sum, row) => sum + row.activeMs),
+        const Duration(minutes: 9).inMilliseconds,
+      );
+      expect(
+        rows.fold<int>(0, (sum, row) => sum + row.pausedMs),
+        const Duration(minutes: 2).inMilliseconds,
+      );
+      expect(
+        await harness.container
+            .read(sessionRepositoryProvider)
+            .trackedToday('user', now: harness.now.toLocal()),
+        const Duration(minutes: 11),
+      );
+      expect(
+        harness.attendance.every(
+          (body) => body['pausedMs'] == 0 && body['idleMs'] == 0,
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  for (final minutes in [6, 84]) {
+    testWidgets(
+      '$minutes one-minute segments have linear totals and one live overlay',
+      (tester) async {
+        final harness = _Harness(tester);
+        await harness.start(tester);
+        for (var tick = 0; tick < minutes; tick++) {
+          await harness.advance(tester, const Duration(minutes: 1));
+        }
+        await harness.advance(tester, const Duration(seconds: 15));
+        final live = harness.container.read(trackingControllerProvider);
+        final rows = await harness.db.select(harness.db.trackingSessions).get();
+        final tree = buildDayTimeTree(
+          localDay: harness.now.toLocal(),
+          sessions: rows,
+          projects: [],
+          tasksByProject: {},
+          excludeSessionId: live.sessionId,
+        );
+        expect(
+          tree.day.total + live.segmentElapsed,
+          Duration(minutes: minutes, seconds: 15),
+        );
+        await harness.controller.stop();
+        final finished = await harness.db
+            .select(harness.db.trackingSessions)
+            .get();
+        expect(
+          finished.fold<int>(
+            0,
+            (total, row) => total + row.activeMs + row.idleMs + row.pausedMs,
+          ),
+          Duration(minutes: minutes, seconds: 15).inMilliseconds,
+        );
+        expect(
+          finished.take(minutes).every((row) => row.activeMs == 60000),
+          isTrue,
+        );
+      },
+    );
+  }
 
   testWidgets(
     'five intervals share one section across ten captures and metadata',

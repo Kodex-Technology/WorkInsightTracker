@@ -54,6 +54,8 @@ class ScreenshotStore {
   enc.Key? _cachedKey;
   Future<enc.Key>? _keyLoad;
   bool _loggedSecureStorageFallback = false;
+  int _timestampRepairs = 0;
+  int get timestampRepairs => _timestampRepairs;
 
   static String dayKey(DateTime localTime) => _dayFormat.format(localTime);
 
@@ -224,7 +226,11 @@ class ScreenshotStore {
             byteSize: Value(pngBytes.length),
             isTestCapture: Value(isTestCapture),
             metadataJson: Value(
-              jsonEncode({...?metadata, if (userId != null) 'userId': userId}),
+              jsonEncode({
+                ...?metadata,
+                if (userId != null) 'userId': userId,
+                'capturedAtUtc': at.toIso8601String(),
+              }),
             ),
           ),
         );
@@ -387,6 +393,19 @@ class ScreenshotStore {
       if (decoded is Map) metadata.addAll(Map<String, Object?>.from(decoded));
     } catch (_) {}
     metadata.addAll({'userId': userId, 's3Url': s3Url});
+    var effectiveAt = existing?.takenAt ?? takenAt.toUtc();
+    final shift = takenAt.toUtc().difference(effectiveAt);
+    final localOffset = effectiveAt.toLocal().timeZoneOffset;
+    final repairTime =
+        existing?.uploadStatus == 'uploaded' &&
+        metadata['capturedAtUtc'] == null &&
+        metadata['serverUtcV1'] != true &&
+        (shift == const Duration(hours: 5) ||
+            (localOffset != Duration.zero && shift == localOffset));
+    if (repairTime) {
+      effectiveAt = takenAt.toUtc();
+    }
+    metadata['serverUtcV1'] = true;
     await _db
         .into(_db.screenshots)
         .insertOnConflictUpdate(
@@ -394,7 +413,7 @@ class ScreenshotStore {
             id: id,
             sessionId: sessionId,
             displayIndex: displayIndex,
-            takenAt: takenAt.toUtc(),
+            takenAt: effectiveAt,
             filePath: existing?.filePath ?? '',
             width: existing?.width ?? 0,
             height: existing?.height ?? 0,
@@ -402,15 +421,14 @@ class ScreenshotStore {
             isTestCapture: Value(existing?.isTestCapture ?? false),
             projectId: Value(existing?.projectId),
             taskId: Value(existing?.taskId),
-            takenDay: Value(
-              takenDay ?? existing?.takenDay ?? dayKey(takenAt.toLocal()),
-            ),
+            takenDay: Value(dayKey(effectiveAt.toLocal())),
             metadataJson: Value(jsonEncode(metadata)),
             uploadStatus: const Value('uploaded'),
             s3ObjectKey: Value(objectKey),
             uploadedAt: Value(DateTime.now().toUtc()),
           ),
         );
+    if (repairTime) _timestampRepairs++;
   }
 
   String? _userId(Screenshot row) {

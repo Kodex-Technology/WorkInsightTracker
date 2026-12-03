@@ -33,6 +33,9 @@ class TrackingUiState {
     this.active = Duration.zero,
     this.idle = Duration.zero,
     this.paused = Duration.zero,
+    this.segmentBaselineActive = Duration.zero,
+    this.segmentBaselineIdle = Duration.zero,
+    this.segmentBaselinePaused = Duration.zero,
     this.currentApp,
     this.secondsSinceLastInput,
     this.isActiveSignal,
@@ -54,6 +57,13 @@ class TrackingUiState {
   final Duration active;
   final Duration idle;
   final Duration paused;
+  final Duration segmentBaselineActive;
+  final Duration segmentBaselineIdle;
+  final Duration segmentBaselinePaused;
+  Duration get segmentActive => active - segmentBaselineActive;
+  Duration get segmentIdle => idle - segmentBaselineIdle;
+  Duration get segmentPaused => paused - segmentBaselinePaused;
+  Duration get segmentElapsed => segmentActive + segmentIdle + segmentPaused;
   final String? currentApp;
   final int? secondsSinceLastInput;
   final bool? isActiveSignal;
@@ -77,6 +87,9 @@ class TrackingUiState {
     Duration? active,
     Duration? idle,
     Duration? paused,
+    Duration? segmentBaselineActive,
+    Duration? segmentBaselineIdle,
+    Duration? segmentBaselinePaused,
     String? currentApp,
     int? secondsSinceLastInput,
     bool? isActiveSignal,
@@ -103,6 +116,11 @@ class TrackingUiState {
       active: active ?? this.active,
       idle: idle ?? this.idle,
       paused: paused ?? this.paused,
+      segmentBaselineActive:
+          segmentBaselineActive ?? this.segmentBaselineActive,
+      segmentBaselineIdle: segmentBaselineIdle ?? this.segmentBaselineIdle,
+      segmentBaselinePaused:
+          segmentBaselinePaused ?? this.segmentBaselinePaused,
       currentApp: currentApp ?? this.currentApp,
       secondsSinceLastInput:
           secondsSinceLastInput ?? this.secondsSinceLastInput,
@@ -147,6 +165,11 @@ class TrackingController extends Notifier<TrackingUiState> {
   final Map<String, DateTime> _uploadRetryAt = {};
   DateTime? _pendingIntervalAt;
   String? _sessionId;
+  Map<String, int> _segmentBaseline = const {
+    'activeMs': 0,
+    'idleMs': 0,
+    'pausedMs': 0,
+  };
   TrackingSection? _section;
   DateTime? _lastSectionEndedAt;
   TrackingStatus? _captureSkipStatus;
@@ -231,8 +254,13 @@ class TrackingController extends Notifier<TrackingUiState> {
       );
     }
     await reloadSettings();
+    if (_disposed) return;
     unawaited(_processPendingUploads());
     if (user != null) {
+      await ref
+          .read(sessionRepositoryProvider)
+          .repairCumulativeSessionDurations();
+      if (_disposed) return;
       final today = await ref
           .read(sessionRepositoryProvider)
           .trackedToday(user.id);
@@ -416,7 +444,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     final user = ref.read(authControllerProvider).user;
     if (user == null) return;
     final previous = _sessionId;
-    final now = DateTime.now();
+    final now = _now();
     if (previous != null) {
       _clock.tick(now);
       await ref
@@ -425,7 +453,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       await ref
           .read(sessionRepositoryProvider)
           .closeOpenIdleInterval(sessionId: previous, at: now);
-      final snap = _clock.snapshotMs();
+      final snap = _segmentDurations();
       await ref
           .read(sessionRepositoryProvider)
           .completeSession(
@@ -455,6 +483,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     _totalBuckets = 0;
     _productivityWindowStart = now.toUtc();
     _clock.start(now);
+    _segmentBaseline = _clock.snapshotMs();
     final nextStatus =
         resumeStatus == TrackingStatus.paused ||
             resumeStatus == TrackingStatus.idle
@@ -474,6 +503,9 @@ class TrackingController extends Notifier<TrackingUiState> {
       projectName: projectName,
       taskId: taskId,
       taskName: taskName,
+      segmentBaselineActive: Duration.zero,
+      segmentBaselineIdle: Duration.zero,
+      segmentBaselinePaused: Duration.zero,
       active: _clock.active,
       idle: _clock.idle,
       paused: _clock.paused,
@@ -771,6 +803,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       _totalBuckets = 0;
       _productivityWindowStart = _now().toUtc();
       _clock.start(_now());
+      _segmentBaseline = _clock.snapshotMs();
       _startTicker();
       await _engine.start();
       _openSection('start', _now());
@@ -781,6 +814,9 @@ class TrackingController extends Notifier<TrackingUiState> {
         active: _clock.active,
         idle: _clock.idle,
         paused: _clock.paused,
+        segmentBaselineActive: Duration.zero,
+        segmentBaselineIdle: Duration.zero,
+        segmentBaselinePaused: Duration.zero,
       );
       _rescheduleScreenshots();
     } catch (e) {
@@ -847,7 +883,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       await ref
           .read(sessionRepositoryProvider)
           .closeOpenIdleInterval(sessionId: sessionId, at: now);
-      final snap = _clock.snapshotMs();
+      final snap = _segmentDurations();
       await ref
           .read(sessionRepositoryProvider)
           .completeSession(
@@ -855,6 +891,7 @@ class TrackingController extends Notifier<TrackingUiState> {
             activeMs: snap['activeMs']!,
             idleMs: snap['idleMs']!,
             pausedMs: snap['pausedMs']!,
+            endedAt: now,
           );
       final user = ref.read(authControllerProvider).user;
       if (user != null) {
@@ -935,7 +972,7 @@ class TrackingController extends Notifier<TrackingUiState> {
         }
       }
       if (_sessionId != null && _canCapture) {
-        await _startIntervalSegment(intervalAt);
+        await _startIntervalSegment(_now());
       }
     } finally {
       _intervalBusy = false;
@@ -963,13 +1000,14 @@ class TrackingController extends Notifier<TrackingUiState> {
     final previous = _sessionId;
     if (user == null || previous == null) return;
     _clock.tick(at);
+    final baseline = _clock.snapshotMs();
+    final snapshot = _segmentDurations();
     await ref
         .read(sessionRepositoryProvider)
         .closeOpenAppUsage(sessionId: previous, at: at);
     await ref
         .read(sessionRepositoryProvider)
         .closeOpenIdleInterval(sessionId: previous, at: at);
-    final snapshot = _clock.snapshotMs();
     await ref
         .read(sessionRepositoryProvider)
         .completeSession(
@@ -992,6 +1030,7 @@ class TrackingController extends Notifier<TrackingUiState> {
           startedAt: at,
         );
     _sessionId = nextId;
+    _segmentBaseline = baseline;
     _activeBuckets = 0;
     _idleBuckets = 0;
     _totalBuckets = 0;
@@ -1008,7 +1047,12 @@ class TrackingController extends Notifier<TrackingUiState> {
           .read(sessionRepositoryProvider)
           .openIdleInterval(sessionId: nextId, at: at);
     }
-    state = state.copyWith(sessionId: nextId);
+    state = state.copyWith(
+      sessionId: nextId,
+      segmentBaselineActive: Duration(milliseconds: baseline['activeMs']!),
+      segmentBaselineIdle: Duration(milliseconds: baseline['idleMs']!),
+      segmentBaselinePaused: Duration(milliseconds: baseline['pausedMs']!),
+    );
   }
 
   void _logTrackingSummary() {
@@ -1164,36 +1208,32 @@ class TrackingController extends Notifier<TrackingUiState> {
     AuthUser user,
     Uint8List pngBytes,
   ) {
-    unawaited(() async {
-      try {
-        await _uploadScreenshotRow(row, user, pngBytes: pngBytes);
-      } catch (error, stackTrace) {
-        ScreenshotPipelineLog.step(
-          row.id,
-          '6/6 done',
-          'status=failed objectKey=${row.s3ObjectKey ?? 'none'} '
-              'section=${row.sectionId ?? row.sessionId} '
-              'errorType=${error.runtimeType} '
-              'reason=${ScreenshotPipelineLog.excerpt('$error', secrets: [user.token ?? ''])} retry=worker_error',
-        );
-        developer.log(
-          'Uncaught background screenshot upload failure: ${ScreenshotPipelineLog.safeText('$error', secrets: [user.token ?? ''])}',
-          name: 'witrack.screenshots',
-          error: ScreenshotPipelineLog.safeText(
-            '$error',
-            secrets: [user.token ?? ''],
-          ),
-          stackTrace: stackTrace,
-        );
-      }
-    }());
+    unawaited(
+      _guardUpload(() => _uploadScreenshotRow(row, user, pngBytes: pngBytes)),
+    );
   }
 
-  Future<void> _processPendingUploads({bool force = false}) async {
+  Future<void> _guardUpload(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (error) {
+      // ignore: avoid_print
+      print(
+        '[witrack.error] background screenshot work failed '
+        'errorType=${error.runtimeType} retry=pending',
+      );
+    }
+  }
+
+  Future<void> _processPendingUploads({bool force = false}) =>
+      _guardUpload(() => _processPendingUploadsInternal(force: force));
+
+  Future<void> _processPendingUploadsInternal({bool force = false}) async {
+    if (_disposed) return;
     if (_uploadProcessBusy) return;
     if (_uploadsPausedForAuth) {
       final retryAt = _authPauseUntil;
-      if (retryAt == null || retryAt.isAfter(DateTime.now())) return;
+      if (retryAt == null || retryAt.isAfter(_now())) return;
       _uploadsPausedForAuth = false;
       _authPauseUntil = null;
       _uploadUnauthorizedLogged = false;
@@ -1208,7 +1248,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     _uploadProcessBusy = true;
     try {
       final rows = await ref.read(screenshotStoreProvider).getPendingUploads();
-      final now = DateTime.now();
+      final now = _now();
       for (final row in rows) {
         if (_uploadsPausedForAuth) break;
         if (_activeUploadIds.contains(row.id)) continue;
@@ -1341,14 +1381,14 @@ class TrackingController extends Notifier<TrackingUiState> {
         'status=uploaded objectKey=${objectKey ?? 'none'}',
       );
     } on ScreenshotUploaderUnauthorizedException {
-      await store.updateUploadStatus(
-        id: row.id,
-        status: 'failed',
-        s3ObjectKey: objectKey,
-      );
       _uploadsPausedForAuth = true;
       _pausedUploaderToken = user.token;
-      _authPauseUntil = DateTime.now().add(const Duration(minutes: 5));
+      _authPauseUntil = _now().add(const Duration(minutes: 5));
+      if (!_disposed) {
+        state = state.copyWith(
+          errorMessage: 'Screenshot uploads are temporarily paused. Retrying in 5 minutes.',
+        );
+      }
       // ignore: avoid_print
       print(
         '[witrack.screenshots] uploads paused reason=uploader_returned_401 '
@@ -1368,6 +1408,11 @@ class TrackingController extends Notifier<TrackingUiState> {
           name: 'witrack.screenshots',
         );
       }
+      await store.updateUploadStatus(
+        id: row.id,
+        status: 'failed',
+        s3ObjectKey: objectKey,
+      );
     } catch (error) {
       await store.updateUploadStatus(
         id: row.id,
@@ -1380,7 +1425,7 @@ class TrackingController extends Notifier<TrackingUiState> {
           error is ScreenshotMetadataException && error.statusCode == 422
           ? 3600
           : (30 * (1 << (attempts - 1).clamp(0, 5))).clamp(30, 900).toInt();
-      final nextRetry = DateTime.now().add(Duration(seconds: delaySeconds));
+      final nextRetry = _now().add(Duration(seconds: delaySeconds));
       _uploadRetryAt[row.id] = nextRetry;
       ScreenshotPipelineLog.step(
         row.id,
@@ -1581,14 +1626,23 @@ class TrackingController extends Notifier<TrackingUiState> {
   void _stopTicker() {
     _uiTicker?.cancel();
     _consoleSummaryTimer?.cancel();
-    _uploadRetryTimer?.cancel();
     _uiTicker = null;
+  }
+
+  Map<String, int> _segmentDurations() {
+    final snapshot = _clock.snapshotMs();
+    return {
+      for (final key in snapshot.keys)
+        key: (snapshot[key]! - _segmentBaseline[key]!)
+            .clamp(0, 1 << 62)
+            .toInt(),
+    };
   }
 
   Future<void> _persistDurations() async {
     final sessionId = _sessionId;
     if (sessionId == null) return;
-    final snap = _clock.snapshotMs();
+    final snap = _segmentDurations();
     await ref
         .read(sessionRepositoryProvider)
         .updateDurations(

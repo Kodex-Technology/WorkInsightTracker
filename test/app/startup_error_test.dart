@@ -1,8 +1,51 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/main.dart';
+import 'package:witrack/data/tracking/tracker_api_controller.dart';
+import 'package:flutter/widgets.dart';
 
 void main() {
+  testWidgets('runtime uploader unauthorized logs without replacing the app', (
+    tester,
+  ) async {
+    var fatalCalls = 0;
+    final logs = <String>[];
+    final reporter = AppErrorReporter(
+      onStartupFailure: (_, _) => fatalCalls++,
+      writeLog: (message, stack) {
+        logs.add(message);
+        return 'test.log';
+      },
+    );
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Text('Tracking continues'),
+      ),
+    );
+    reporter.markRunning();
+    reporter.report(
+      const ScreenshotUploaderUnauthorizedException(),
+      StackTrace.current,
+    );
+    expect(find.text('Tracking continues'), findsOneWidget);
+    expect(find.byType(StartupErrorApp), findsNothing);
+    expect(fatalCalls, 0);
+    expect(logs, hasLength(1));
+  });
+
+  test('startup failure invokes fatal boundary once', () {
+    var fatalCalls = 0;
+    final reporter = AppErrorReporter(
+      onStartupFailure: (_, _) => fatalCalls++,
+      writeLog: (_, _) => 'test.log',
+    );
+    reporter.report(StateError('Missing config'), StackTrace.current);
+    reporter.report(StateError('Second failure'), StackTrace.current);
+    expect(fatalCalls, 1);
+    expect(reporter.failed, isTrue);
+  });
+
   testWidgets('missing release config renders without providers', (
     tester,
   ) async {

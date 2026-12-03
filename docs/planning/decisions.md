@@ -1,5 +1,25 @@
 # Architecture decisions
 
+## Local Accounting and Runtime Recovery Repairs (2026-12-03)
+
+Local interval rows store run-clock deltas; dashboard overlays add only the live
+segment, not the whole run. The transactional `repair.segment_durations.v1`
+app-settings flag gates a one-time completed-row repair: totals exceeding wall
+duration by more than five seconds are clamped to wall duration, allocating idle
+then paused, with nonnegative active remainder. Open rows are not rewritten.
+Existing totals include active, idle, and paused time.
+
+Zone-less server timestamps are UTC. New captures carry `capturedAtUtc`
+provenance; gallery sync preserves local instants. Uploaded legacy rows without
+that provenance or `serverUtcV1` are repaired only for the known five-hour/local
+offset signature, then marked. Other existing timestamps are retained.
+Repair counts are logged. No S3 object or backend timestamp is rewritten.
+
+Only errors before the first app frame may replace the root with a fatal screen.
+Runtime errors are redacted and logged; screenshot workers guard their own
+failures, including persistence during recovery. Upload 401 cooldown remains five
+minutes and does not stop tracking or the background retry worker.
+
 ## Active Backend Sections (2026-12-03)
 
 Backend attendance and screenshot grouping share one UUID per continuous active

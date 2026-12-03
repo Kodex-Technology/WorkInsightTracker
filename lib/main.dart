@@ -13,36 +13,28 @@ import 'package:witrack/data/providers.dart';
 
 void main() {
   Zone? applicationZone;
-  var failed = false;
-
-  void reportError(Object error, StackTrace stack) {
-    final message = startupErrorMessage(error);
-    final logLocation = _writeStartupError(message, stack);
-    if (failed) return;
-    failed = true;
-    // Framework errors can arrive during build; replace the root afterwards.
-    applicationZone?.run(() {
-      scheduleMicrotask(() {
-        runApp(StartupErrorApp(message: message, logLocation: logLocation));
+  final reporter = AppErrorReporter(
+    onStartupFailure: (message, logLocation) {
+      applicationZone?.run(() {
+        scheduleMicrotask(() {
+          runApp(StartupErrorApp(message: message, logLocation: logLocation));
+        });
       });
-    });
-  }
+    },
+  );
 
   runZonedGuarded(() async {
     applicationZone = Zone.current;
     WidgetsFlutterBinding.ensureInitialized();
     FlutterError.onError = (details) {
-      reportError(details.exception, details.stack ?? StackTrace.current);
+      reporter.report(details.exception, details.stack ?? StackTrace.current);
     };
     PlatformDispatcher.instance.onError = (error, stack) {
-      reportError(error, stack);
+      reporter.report(error, stack);
       return true;
     };
     if (kReleaseMode) {
-      ErrorWidget.builder = (details) => StartupErrorApp(
-        message: startupErrorMessage(details.exception),
-        logLocation: _startupLogPath,
-      );
+      ErrorWidget.builder = (details) => const RuntimeErrorBox();
     }
     await AppEnv.initialize();
     // Only hosts: no paths, credentials, query strings, or tokens.
@@ -54,7 +46,9 @@ void main() {
     );
     final prefs = await SharedPreferences.getInstance();
     await repairFeaturePrefsIfMassDisabled(prefs);
-    if (failed) return;
+    if (reporter.failed) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => reporter.markRunning());
 
     runApp(
       ProviderScope(
@@ -62,7 +56,46 @@ void main() {
         child: const WitrackApp(),
       ),
     );
-  }, reportError);
+  }, reporter.report);
+}
+
+class AppErrorReporter {
+  AppErrorReporter({
+    required this.onStartupFailure,
+    this.writeLog = _writeStartupError,
+  });
+  final void Function(String message, String logLocation) onStartupFailure;
+  final String Function(String message, StackTrace stack) writeLog;
+  bool _running = false;
+  bool failed = false;
+
+  void markRunning() => _running = true;
+
+  void report(Object error, StackTrace stack) {
+    final message = startupErrorMessage(error);
+    final location = writeLog(message, stack);
+    if (_running || failed) return;
+    failed = true;
+    onStartupFailure(message, location);
+  }
+}
+
+class RuntimeErrorBox extends StatelessWidget {
+  const RuntimeErrorBox({super.key});
+  @override
+  Widget build(BuildContext context) => const Directionality(
+    textDirection: TextDirection.ltr,
+    child: ColoredBox(
+      color: Color(0xFF333333),
+      child: Padding(
+        padding: EdgeInsets.all(12),
+        child: Text(
+          'This view is temporarily unavailable.',
+          style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 13),
+        ),
+      ),
+    ),
+  );
 }
 
 String startupErrorMessage(Object error) => error
@@ -93,7 +126,7 @@ String get _startupLogPath {
 String _writeStartupError(String message, StackTrace stack) {
   final entry =
       '${DateTime.now().toUtc().toIso8601String()} '
-      '[witrack.startup] $message\n${startupErrorMessage(stack)}\n';
+      '[witrack.error] $message\n${startupErrorMessage(stack)}\n';
   // ignore: avoid_print
   print(entry);
   try {

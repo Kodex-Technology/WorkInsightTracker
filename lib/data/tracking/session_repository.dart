@@ -9,6 +9,46 @@ class SessionRepository {
   final AppDatabase _db;
   final _uuid = const Uuid();
 
+  Future<int> repairCumulativeSessionDurations() => _db.transaction(() async {
+    const key = 'repair.segment_durations.v1';
+    final flag = await (_db.select(
+      _db.appSettings,
+    )..where((row) => row.key.equals(key))).getSingleOrNull();
+    if (flag != null) return 0;
+    final rows = await (_db.select(
+      _db.trackingSessions,
+    )..where((row) => row.endedAt.isNotNull())).get();
+    var repaired = 0;
+    for (final row in rows) {
+      final duration = row.endedAt!
+          .difference(row.startedAt)
+          .inMilliseconds
+          .clamp(0, 1 << 62)
+          .toInt();
+      if (row.activeMs + row.idleMs + row.pausedMs <= duration + 5000) {
+        continue;
+      }
+      final idle = row.idleMs.clamp(0, duration).toInt();
+      final paused = row.pausedMs.clamp(0, duration - idle).toInt();
+      await (_db.update(
+        _db.trackingSessions,
+      )..where((item) => item.id.equals(row.id))).write(
+        TrackingSessionsCompanion(
+          activeMs: Value(duration - idle - paused),
+          idleMs: Value(idle),
+          pausedMs: Value(paused),
+        ),
+      );
+      repaired++;
+    }
+    await _db
+        .into(_db.appSettings)
+        .insert(AppSettingsCompanion.insert(key: key, value: 'done'));
+    // ignore: avoid_print
+    print('[witrack.repair] segmentDurations repaired=$repaired');
+    return repaired;
+  });
+
   Future<String> createSession({
     required String userId,
     String? workspaceId,
@@ -18,7 +58,9 @@ class SessionRepository {
   }) async {
     final id = _uuid.v4();
     final now = (startedAt ?? DateTime.now()).toUtc();
-    await _db.into(_db.trackingSessions).insert(
+    await _db
+        .into(_db.trackingSessions)
+        .insert(
           TrackingSessionsCompanion.insert(
             id: id,
             userId: userId,
@@ -51,8 +93,7 @@ class SessionRepository {
   }) async {
     await (_db.update(
       _db.trackingSessions,
-    )..where((t) => t.id.equals(sessionId)))
-        .write(
+    )..where((t) => t.id.equals(sessionId) & t.endedAt.isNull())).write(
       TrackingSessionsCompanion(
         activeMs: Value(activeMs),
         idleMs: Value(idleMs),
@@ -71,8 +112,7 @@ class SessionRepository {
     final now = (endedAt ?? DateTime.now()).toUtc();
     await (_db.update(
       _db.trackingSessions,
-    )..where((t) => t.id.equals(sessionId)))
-        .write(
+    )..where((t) => t.id.equals(sessionId))).write(
       TrackingSessionsCompanion(
         state: const Value('stopped'),
         endedAt: Value(now),
@@ -90,7 +130,9 @@ class SessionRepository {
     String? payload,
     DateTime? at,
   }) async {
-    await _db.into(_db.sessionEvents).insert(
+    await _db
+        .into(_db.sessionEvents)
+        .insert(
           SessionEventsCompanion.insert(
             sessionId: sessionId,
             type: type,
@@ -107,7 +149,9 @@ class SessionRepository {
     required bool isActiveSignal,
     String? foregroundApp,
   }) async {
-    await _db.into(_db.activitySamples).insert(
+    await _db
+        .into(_db.activitySamples)
+        .insert(
           ActivitySamplesCompanion.insert(
             sessionId: sessionId,
             sampledAt: sampledAt.toUtc(),
@@ -125,7 +169,9 @@ class SessionRepository {
     required DateTime at,
   }) async {
     await closeOpenAppUsage(sessionId: sessionId, at: at);
-    await _db.into(_db.appUsageIntervals).insert(
+    await _db
+        .into(_db.appUsageIntervals)
+        .insert(
           AppUsageIntervalsCompanion.insert(
             sessionId: sessionId,
             appName: appName,
@@ -141,8 +187,7 @@ class SessionRepository {
   }) async {
     final open = await (_db.select(
       _db.appUsageIntervals,
-    )..where((t) => t.sessionId.equals(sessionId) & t.endedAt.isNull()))
-        .get();
+    )..where((t) => t.sessionId.equals(sessionId) & t.endedAt.isNull())).get();
     for (final row in open) {
       await (_db.update(_db.appUsageIntervals)
             ..where((t) => t.id.equals(row.id)))
@@ -154,7 +199,9 @@ class SessionRepository {
     required String sessionId,
     required DateTime at,
   }) async {
-    await _db.into(_db.idleIntervals).insert(
+    await _db
+        .into(_db.idleIntervals)
+        .insert(
           IdleIntervalsCompanion.insert(
             sessionId: sessionId,
             startedAt: at.toUtc(),
@@ -168,8 +215,7 @@ class SessionRepository {
   }) async {
     final open = await (_db.select(
       _db.idleIntervals,
-    )..where((t) => t.sessionId.equals(sessionId) & t.endedAt.isNull()))
-        .get();
+    )..where((t) => t.sessionId.equals(sessionId) & t.endedAt.isNull())).get();
     for (final row in open) {
       await (_db.update(_db.idleIntervals)..where((t) => t.id.equals(row.id)))
           .write(IdleIntervalsCompanion(endedAt: Value(at.toUtc())));
@@ -187,12 +233,13 @@ class SessionRepository {
   Stream<List<TrackingSession>> watchSessionsForLocalDay({
     required String userId,
     required DateTime localDay,
-  }) {
+  }) async* {
+    await repairCumulativeSessionDurations();
     final localStart = DateTime(localDay.year, localDay.month, localDay.day);
     final localEnd = localStart.add(const Duration(days: 1));
     final start = localStart.toUtc();
     final end = localEnd.toUtc();
-    return (_db.select(_db.trackingSessions)
+    yield* (_db.select(_db.trackingSessions)
           ..where(
             (t) =>
                 t.userId.equals(userId) &
@@ -234,35 +281,38 @@ class SessionRepository {
     final start = windowStart.toUtc();
     final end = windowEnd.toUtc();
 
-    final samples = await (_db.select(_db.activitySamples)
-          ..where(
-            (t) =>
-                t.sessionId.equals(sessionId) &
-                t.sampledAt.isBiggerOrEqualValue(start) &
-                t.sampledAt.isSmallerThanValue(end),
-          )
-          ..orderBy([(t) => OrderingTerm.asc(t.sampledAt)]))
-        .get();
+    final samples =
+        await (_db.select(_db.activitySamples)
+              ..where(
+                (t) =>
+                    t.sessionId.equals(sessionId) &
+                    t.sampledAt.isBiggerOrEqualValue(start) &
+                    t.sampledAt.isSmallerThanValue(end),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.sampledAt)]))
+            .get();
 
-    final events = await (_db.select(_db.sessionEvents)
-          ..where(
-            (t) =>
-                t.sessionId.equals(sessionId) &
-                t.at.isBiggerOrEqualValue(start) &
-                t.at.isSmallerThanValue(end),
-          )
-          ..orderBy([(t) => OrderingTerm.asc(t.at)]))
-        .get();
+    final events =
+        await (_db.select(_db.sessionEvents)
+              ..where(
+                (t) =>
+                    t.sessionId.equals(sessionId) &
+                    t.at.isBiggerOrEqualValue(start) &
+                    t.at.isSmallerThanValue(end),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.at)]))
+            .get();
 
-    final apps = await (_db.select(_db.appUsageIntervals)
-          ..where(
-            (t) =>
-                t.sessionId.equals(sessionId) &
-                t.startedAt.isBiggerOrEqualValue(start) &
-                t.startedAt.isSmallerThanValue(end),
-          )
-          ..orderBy([(t) => OrderingTerm.asc(t.startedAt)]))
-        .get();
+    final apps =
+        await (_db.select(_db.appUsageIntervals)
+              ..where(
+                (t) =>
+                    t.sessionId.equals(sessionId) &
+                    t.startedAt.isBiggerOrEqualValue(start) &
+                    t.startedAt.isSmallerThanValue(end),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.startedAt)]))
+            .get();
 
     final inputPulses = samples.where((sample) => sample.isActiveSignal).length;
     final active = samples
@@ -280,10 +330,11 @@ class SessionRepository {
     for (final app in apps) {
       appCounts[app.appName] = (appCounts[app.appName] ?? 0) + 1;
     }
-    final appStats = appCounts.entries
-        .map((e) => AppFocusStat(name: e.key, count: e.value))
-        .toList()
-      ..sort((a, b) => b.count.compareTo(a.count));
+    final appStats =
+        appCounts.entries
+            .map((e) => AppFocusStat(name: e.key, count: e.value))
+            .toList()
+          ..sort((a, b) => b.count.compareTo(a.count));
 
     final detail = <ProductivityEvent>[
       for (final e in events)
@@ -297,8 +348,9 @@ class SessionRepository {
     ]..sort((a, b) => a.at.compareTo(b.at));
 
     // Cap detail list for UI/storage size — keep newest-most of the window.
-    final capped =
-        detail.length > 80 ? detail.sublist(detail.length - 80) : detail;
+    final capped = detail.length > 80
+        ? detail.sublist(detail.length - 80)
+        : detail;
 
     return ScreenshotProductivity(
       percent: productivityPercent(activeSamples: active, totalSamples: total),
@@ -314,16 +366,19 @@ class SessionRepository {
     );
   }
 
-  Future<Duration> trackedToday(String userId) async {
-    final now = DateTime.now();
-    final dayStart = DateTime(now.year, now.month, now.day).toUtc();
-    final rows = await (_db.select(_db.trackingSessions)
-          ..where(
-            (t) =>
-                t.userId.equals(userId) &
-                t.startedAt.isBiggerOrEqualValue(dayStart),
-          ))
-        .get();
+  Future<Duration> trackedToday(String userId, {DateTime? now}) async {
+    await repairCumulativeSessionDurations();
+    final at = now ?? DateTime.now();
+    final dayStart = DateTime(at.year, at.month, at.day).toUtc();
+    final dayEnd = DateTime(at.year, at.month, at.day + 1).toUtc();
+    final rows =
+        await (_db.select(_db.trackingSessions)..where(
+              (t) =>
+                  t.userId.equals(userId) &
+                  t.startedAt.isBiggerOrEqualValue(dayStart) &
+                  t.startedAt.isSmallerThanValue(dayEnd),
+            ))
+            .get();
     var ms = 0;
     for (final row in rows) {
       ms += row.activeMs + row.idleMs + row.pausedMs;

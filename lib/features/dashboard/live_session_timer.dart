@@ -17,9 +17,7 @@ class LiveSessionTimer extends ConsumerWidget {
     final active = ref.watch(
       trackingControllerProvider.select((s) => s.active),
     );
-    final idle = ref.watch(
-      trackingControllerProvider.select((s) => s.idle),
-    );
+    final idle = ref.watch(trackingControllerProvider.select((s) => s.idle));
     final paused = ref.watch(
       trackingControllerProvider.select((s) => s.paused),
     );
@@ -40,7 +38,10 @@ class LiveSessionTimer extends ConsumerWidget {
     final baseDay = ref.watch(
       dayTimeTreeBaseProvider.select((t) => t.day.total),
     );
-    final today = baseDay + (open ? elapsed : Duration.zero);
+    final segmentElapsed = ref.watch(
+      trackingControllerProvider.select((s) => s.segmentElapsed),
+    );
+    final today = baseDay + (open ? segmentElapsed : Duration.zero);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final muted = theme.colorScheme.onSurfaceVariant;
@@ -81,8 +82,8 @@ class LiveSessionTimer extends ConsumerWidget {
               child: Text(
                 taskName == null
                     ? (open
-                        ? 'General tracking'
-                        : 'Ready to track (project & task optional)')
+                          ? 'General tracking'
+                          : 'Ready to track (project & task optional)')
                     : '${projectName ?? 'Project'} · $taskName',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -118,24 +119,15 @@ class LiveSessionTimer extends ConsumerWidget {
               ),
               _StatDivider(color: theme.dividerColor),
               Expanded(
-                child: _MiniStat(
-                  label: 'Active',
-                  value: formatClock(active),
-                ),
+                child: _MiniStat(label: 'Active', value: formatClock(active)),
               ),
               _StatDivider(color: theme.dividerColor),
               Expanded(
-                child: _MiniStat(
-                  label: 'Idle',
-                  value: formatClock(idle),
-                ),
+                child: _MiniStat(label: 'Idle', value: formatClock(idle)),
               ),
               _StatDivider(color: theme.dividerColor),
               Expanded(
-                child: _MiniStat(
-                  label: 'Paused',
-                  value: formatClock(paused),
-                ),
+                child: _MiniStat(label: 'Paused', value: formatClock(paused)),
               ),
             ],
           ),

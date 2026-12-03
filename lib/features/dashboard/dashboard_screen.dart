@@ -178,10 +178,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               TextButton(
                                 onPressed: status.isRunning
                                     ? () => ref
-                                        .read(
-                                          trackingControllerProvider.notifier,
-                                        )
-                                        .captureTestScreenshot()
+                                          .read(
+                                            trackingControllerProvider.notifier,
+                                          )
+                                          .captureTestScreenshot()
                                     : null,
                                 child: const Text('Test screenshot'),
                               ),
@@ -277,13 +277,13 @@ class _DashboardInsights extends ConsumerWidget {
       trackingControllerProvider.select((s) => s.activityPercent),
     );
     final active = ref.watch(
-      trackingControllerProvider.select((s) => s.active),
+      trackingControllerProvider.select((s) => s.segmentActive),
     );
     final idle = ref.watch(
-      trackingControllerProvider.select((s) => s.idle),
+      trackingControllerProvider.select((s) => s.segmentIdle),
     );
     final paused = ref.watch(
-      trackingControllerProvider.select((s) => s.paused),
+      trackingControllerProvider.select((s) => s.segmentPaused),
     );
     final open = ref.watch(
       trackingControllerProvider.select(
@@ -294,8 +294,8 @@ class _DashboardInsights extends ConsumerWidget {
       ),
     );
     final day = ref.watch(dayTimeTreeBaseProvider.select((t) => t.day));
-    final activeMs = day.active.inMilliseconds +
-        (open ? active.inMilliseconds : 0);
+    final activeMs =
+        day.active.inMilliseconds + (open ? active.inMilliseconds : 0);
     final idleMs = day.idle.inMilliseconds + (open ? idle.inMilliseconds : 0);
     final pausedMs =
         day.paused.inMilliseconds + (open ? paused.inMilliseconds : 0);
@@ -303,8 +303,7 @@ class _DashboardInsights extends ConsumerWidget {
     final activeFrac = totalMs == 0 ? 0.0 : activeMs / totalMs;
     final idleFrac = totalMs == 0 ? 0.0 : idleMs / totalMs;
     final pausedFrac = totalMs == 0 ? 0.0 : pausedMs / totalMs;
-    final activityFrac =
-        ((activityPercent ?? 0).clamp(0.0, 100.0)) / 100.0;
+    final activityFrac = ((activityPercent ?? 0).clamp(0.0, 100.0)) / 100.0;
 
     return WitrackSurface(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),

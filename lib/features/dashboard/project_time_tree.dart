@@ -1087,7 +1087,7 @@ class _LiveDayClock extends ConsumerWidget {
       ),
     );
     final live = open
-        ? ref.watch(trackingControllerProvider.select((s) => s.elapsed))
+        ? ref.watch(trackingControllerProvider.select((s) => s.segmentElapsed))
         : Duration.zero;
     final theme = Theme.of(context);
     return Text(
@@ -1110,7 +1110,7 @@ class _LiveSegmentClock extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final live = liveHere
-        ? ref.watch(trackingControllerProvider.select((s) => s.elapsed))
+        ? ref.watch(trackingControllerProvider.select((s) => s.segmentElapsed))
         : Duration.zero;
     return Text(
       formatClock(base + live),
