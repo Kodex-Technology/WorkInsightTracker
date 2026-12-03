@@ -29,6 +29,7 @@ function Find-CrtDirectory {
             $redist = Join-Path ($installation | Select-Object -First 1) 'VC\Redist\MSVC'
             if (Test-Path -LiteralPath $redist) {
                 $roots += Get-ChildItem -LiteralPath $redist -Directory |
+                    Where-Object { $_.Name -match '^\d+(?:\.\d+){1,3}$' } |
                     Sort-Object { [version]$_.Name } -Descending | Select-Object -ExpandProperty FullName
             }
         }
@@ -103,8 +104,17 @@ function Invoke-WindowsInstallerBuild {
         }
         if (-not $iscc) {
             $missing.Add('Inno Setup 6 is missing. Run choco install innosetup, or install Inno Setup 6 from jrsoftware.org.')
-        } elseif ((Get-Item -LiteralPath $iscc).VersionInfo.FileMajorPart -ne 6) {
-            $missing.Add('ISCC.exe must be from Inno Setup 6. Install it with choco install innosetup.')
+        } else {
+            $previousErrorActionPreference = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $compilerInfo = (& $iscc '/?' 2>&1 | ForEach-Object { "$_" }) -join "`n"
+            } finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
+            if ($compilerInfo -notmatch '(?m)^Inno Setup 6 Command-Line Compiler$') {
+                $missing.Add('ISCC.exe must be from Inno Setup 6. Install it with choco install innosetup.')
+            }
         }
 
         if ($flutter) {
@@ -121,7 +131,7 @@ function Invoke-WindowsInstallerBuild {
                 $doctor = (& $flutter @doctorArguments 2>&1 | ForEach-Object { "$_" }) -join "`n"
                 Write-Output $doctor
                 $doctor = $doctor -replace '\x1B\[[0-?]*[ -/]*[@-~]', ''
-                if ($doctor -notmatch '(?m)^\s*\[(?:\u221a|\u2713|\+)\]\s+Visual Studio\s+-\s+develop Windows apps') {
+                if ($doctor -notmatch '(?m)^\s*\[[^\r\n]+\]\s+Visual Studio\s+-\s+develop Windows apps') {
                     throw 'Visual Studio C++ toolchain is not ready. Install Visual Studio 2022 Desktop development with C++, ATL x86/x64, and Windows SDK; rerun flutter doctor -v. Android/browser warnings are not blockers.'
                 }
             } catch {
