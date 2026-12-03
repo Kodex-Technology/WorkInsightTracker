@@ -35,7 +35,7 @@ flutter build windows
 
 Build on a Windows 10/11 x64 PC with:
 
-- Git and Flutter pinned to the version in [.fvmrc](.fvmrc) (currently 3.50.0). If using FVM, run `fvm install` first; the script prefers FVM, otherwise global Flutter.
+- Git and Flutter. When [.fvmrc](.fvmrc) is present, use its pinned version (currently 3.50.0); the script prefers FVM if available, otherwise global Flutter. Without `.fvmrc`, it uses global Flutter without a version-pin check. FVM is optional; if using it, run `fvm install` first.
 - Visual Studio 2022 with **Desktop development with C++**, MSVC x64/x86 tools, ATL, and Windows SDK. Enable Windows Developer Mode for Flutter plugin symlinks.
 - Inno Setup 6 (`choco install innosetup`), Python 3.10+ (`choco install python`), and Make (`choco install make`). Reopen the terminal after installation.
 

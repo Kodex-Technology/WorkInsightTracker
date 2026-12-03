@@ -61,8 +61,12 @@ function Invoke-WindowsInstallerBuild {
         if (-not (Find-Application 'git')) {
             $missing.Add('Git is missing from PATH. Run choco install git, then reopen the terminal.')
         }
-        $pin = (Get-Content -LiteralPath '.fvmrc' -Raw | ConvertFrom-Json).flutter
-        $flutter = Find-Application 'fvm'
+        $pin = $null
+        if (Test-Path -LiteralPath '.fvmrc' -PathType Leaf) {
+            $pin = (Get-Content -LiteralPath '.fvmrc' -Raw | ConvertFrom-Json).flutter
+        }
+        $flutter = $null
+        if ($pin) { $flutter = Find-Application 'fvm' }
         $flutterPrefix = @()
         if ($flutter) {
             $flutterPrefix = @('flutter')
@@ -70,7 +74,7 @@ function Invoke-WindowsInstallerBuild {
             $flutter = Find-Application 'flutter'
         }
         if (-not $flutter) {
-            $missing.Add("Flutter $pin / FVM is missing from PATH. Install Flutter and Git; optionally dart pub global activate fvm, then fvm install.")
+            $missing.Add('Flutter is missing from PATH. Install Flutter and Git, or install FVM with a project .fvmrc and run fvm install.')
         }
 
         $python = Find-Application 'py'
@@ -109,9 +113,10 @@ function Invoke-WindowsInstallerBuild {
                 $versionOutput = & $flutter @versionArguments
                 if ($LASTEXITCODE -ne 0) { throw 'Flutter could not start. If using FVM, run fvm install first.' }
                 $sdk = ($versionOutput -join "`n") | ConvertFrom-Json
-                if ($sdk.frameworkVersion -ne $pin) {
+                if ($pin -and $sdk.frameworkVersion -ne $pin) {
                     throw "Flutter $pin is required by .fvmrc; found $($sdk.frameworkVersion). Use fvm install, or select the pinned global SDK."
                 }
+                Write-Output "Using Flutter $($sdk.frameworkVersion) via $flutter."
                 $doctorArguments = $flutterPrefix + @('doctor', '-v')
                 $doctor = (& $flutter @doctorArguments 2>&1 | ForEach-Object { "$_" }) -join "`n"
                 Write-Output $doctor
@@ -147,7 +152,7 @@ function Invoke-WindowsInstallerBuild {
             if ($part -gt 65535) { throw 'Windows version components must not exceed 65535.' }
         }
         $versionInfo = $parts -join '.'
-        Write-Output "Packaging WorkInsight Tracker $version with Flutter $pin."
+        Write-Output "Packaging WorkInsight Tracker $version with Flutter $($sdk.frameworkVersion)."
 
         Invoke-Checked -Executable $flutter -Arguments ($flutterPrefix + @('pub', 'get')) -Step 'Resolve Flutter dependencies'
         Invoke-Checked -Executable $flutter -Arguments ($flutterPrefix + @('build', 'windows', '--release', '--dart-define-from-file=.env.production')) -Step 'Build Windows release'
