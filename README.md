@@ -31,6 +31,43 @@ flutter test
 flutter build windows
 ```
 
+## Windows installer
+
+Build on a Windows 10/11 x64 PC with:
+
+- Git and Flutter pinned to the version in [.fvmrc](.fvmrc) (currently 3.50.0). If using FVM, run `fvm install` first; the script prefers FVM, otherwise global Flutter.
+- Visual Studio 2022 with **Desktop development with C++**, MSVC x64/x86 tools, ATL, and Windows SDK. Enable Windows Developer Mode for Flutter plugin symlinks.
+- Inno Setup 6 (`choco install innosetup`), Python 3.10+ (`choco install python`), and Make (`choco install make`). Reopen the terminal after installation.
+
+From the repository root in Git Bash or a Windows terminal:
+
+```bash
+make create-exe
+```
+
+`make create-windows` is an alias. The script validates the non-secret production
+configuration, builds Flutter, bundles the x64 VC++ runtime DLLs app-locally,
+and creates `dist/WorkInsightTracker-Setup-<pubspec-version>.exe` plus
+`dist/WorkInsightTracker-Setup.exe`. The full version includes the build number,
+for example `0.1.0+1`. Recipients need neither Flutter nor Visual Studio.
+
+Installation is per-user, without an administrator prompt. On first opening the
+unsigned installer or app, SmartScreen may show **Windows protected your PC**:
+choose **More info > Run anyway** only for a trusted build. Managed PCs may block
+unsigned software entirely. Stop tracking before upgrading or uninstalling;
+user data is retained. The installer registers both login URL schemes.
+
+Windows support log: `%TEMP%\witrack-startup.log` (the process's system temporary
+directory). The native engine uses Windows desktop capture without a separate
+accessibility grant; protected content, secure desktops, or OS/organization
+privacy rules may prevent capture. Developer Mode is a build prerequisite, not
+an installed-user requirement.
+
+First Windows verification: install as a standard user, launch without a missing
+DLL/config error, check both URL schemes and multi-display capture, upgrade while
+the app is running, then uninstall and confirm shortcuts/protocols are removed
+while user data remains.
+
 ## Documentation
 
 Start at [docs/README.md](docs/README.md).

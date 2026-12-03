@@ -1,16 +1,22 @@
+ifeq ($(OS),Windows_NT)
+SHELL := cmd.exe
+.SHELLFLAGS := /C
+FLUTTER := flutter
+else
 SHELL := /bin/zsh
 
 FVM_BIN := $(HOME)/.pub-cache/bin/fvm
 
 # Use FVM when available, otherwise fallback to global Flutter.
 FLUTTER := $(shell if [ -x "$(FVM_BIN)" ]; then echo '$(FVM_BIN) flutter'; elif command -v fvm >/dev/null 2>&1; then echo 'fvm flutter'; else echo 'flutter'; fi)
+endif
 
 BUILD_DIR := build/macos/Build/Products/Release
 DIST_DIR := dist
 DMG_NAME ?= WorkInsightTracker.dmg
 DMG_PATH := $(DIST_DIR)/$(DMG_NAME)
 
-.PHONY: help install cleare clean run-mac create-dmg
+.PHONY: help install cleare clean run-mac create-dmg create-exe create-windows
 
 help:
 	@echo "Available targets:"
@@ -18,6 +24,8 @@ help:
 	@echo "  make cleare      - Clear Flutter/Dart caches and clean build outputs"
 	@echo "  make run-mac     - Run app on macOS"
 	@echo "  make create-dmg  - Build macOS release app and package DMG"
+	@echo "  make create-exe  - Build Windows release app and package installer (Windows only)"
+	@echo "  make create-windows - Alias for create-exe"
 
 install:
 	$(FLUTTER) pub get
@@ -37,3 +45,14 @@ create-dmg:
 	@python3 tool/validate_release_config.py .env.production
 	$(FLUTTER) build macos --release --dart-define-from-file=.env.production
 	@bash tool/create_dmg.sh "$(BUILD_DIR)" "$(DMG_PATH)"
+
+create-windows: create-exe
+
+ifeq ($(OS),Windows_NT)
+create-exe:
+	powershell -NoProfile -ExecutionPolicy Bypass -File tool/build_windows_installer.ps1
+else
+create-exe:
+	@printf '%s\n' 'Windows installers can only be built on Windows. Run `make create-exe` on a Windows PC.'
+	@exit 1
+endif
