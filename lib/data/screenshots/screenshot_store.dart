@@ -169,6 +169,7 @@ class ScreenshotStore {
   Future<Screenshot> persistCapture({
     String? userId,
     required String sessionId,
+    String? sectionId,
     String? projectId,
     String? taskId,
     required int displayIndex,
@@ -211,6 +212,7 @@ class ScreenshotStore {
           ScreenshotsCompanion.insert(
             id: id,
             sessionId: sessionId,
+            sectionId: Value(sectionId),
             projectId: Value(projectId),
             taskId: Value(taskId),
             takenDay: Value(localDay),

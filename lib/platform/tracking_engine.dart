@@ -37,11 +37,13 @@ class TrackingStatusEvent {
     required this.status,
     required this.at,
     this.message,
+    this.secondsSinceLastInput,
   });
 
   final TrackingStatus status;
   final DateTime at;
   final String? message;
+  final int? secondsSinceLastInput;
 }
 
 class CapturedDisplayImage {

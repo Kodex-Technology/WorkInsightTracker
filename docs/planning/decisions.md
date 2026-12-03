@@ -1,5 +1,17 @@
 # Architecture decisions
 
+## Active Backend Sections (2026-12-03)
+
+Backend attendance and screenshot grouping share one UUID per continuous active
+stretch, independent of local per-interval segments. Drift v8 persists a nullable
+`screenshots.section_id`; legacy uploads fall back to `session_id`. Shared Dart
+status events forward optional last-input age from existing poll snapshots for
+idle-end clamping. Attendance writes are ordered per section and nonblocking;
+final closure has three bounded attempts. Native engines, Pigeon, PHP contracts,
+S3 signing, and object keys are unchanged. Exit closure is best-effort when the
+process is terminating; this does not add crash recovery or a durable attendance
+outbox.
+
 ## Organization Policy Reads and Title Permission (2026-12-02)
 
 Authenticated policy reads are independent of the legacy write flag. The tracking

@@ -8,6 +8,7 @@ class Users extends Table {
   TextColumn get email => text()();
   TextColumn get displayName => text()();
   DateTimeColumn get createdAt => dateTime()();
+
   /// Firebase Auth UID when linked; stable local [id] remains FK for tracking.
   TextColumn get firebaseUid => text().nullable()();
   TextColumn get authProvider => text().nullable()();
@@ -141,8 +142,10 @@ class AppUsageIntervals extends Table {
 class Screenshots extends Table {
   TextColumn get id => text()();
   TextColumn get sessionId => text()();
+  TextColumn get sectionId => text().nullable()();
   TextColumn get projectId => text().nullable()();
   TextColumn get taskId => text().nullable()();
+
   /// Local calendar day `yyyy-MM-dd` for stable day filters (timezone-safe listing).
   TextColumn get takenDay => text().nullable()();
   IntColumn get displayIndex => integer()();
@@ -151,7 +154,9 @@ class Screenshots extends Table {
   IntColumn get width => integer()();
   IntColumn get height => integer()();
   IntColumn get byteSize => integer().withDefault(const Constant(0))();
-  BoolColumn get isTestCapture => boolean().withDefault(const Constant(false))();
+  BoolColumn get isTestCapture =>
+      boolean().withDefault(const Constant(false))();
+
   /// Extensible JSON bag for future backend/sync fields — never required to read.
   TextColumn get metadataJson => text().nullable()();
   TextColumn get uploadStatus => text().nullable()();
@@ -224,63 +229,66 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _open());
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (m) async => m.createAll(),
-        onUpgrade: (m, from, to) async {
-          if (from < 2) {
-            await m.createTable(devices);
-            await m.createTable(workspaces);
-            await m.createTable(clients);
-            await m.createTable(projects);
-            await m.createTable(tasks);
-            await m.createTable(idleIntervals);
-            await m.createTable(appUsageIntervals);
-            await m.createTable(screenshots);
-            await m.createTable(appSettings);
-            await m.createTable(permissionStates);
-            await m.createTable(syncOutbox);
-            await m.createTable(auditEvents);
-            await m.addColumn(trackingSessions, trackingSessions.workspaceId);
-            await m.addColumn(trackingSessions, trackingSessions.projectId);
-            await m.addColumn(trackingSessions, trackingSessions.taskId);
-            await m.addColumn(trackingSessions, trackingSessions.isManual);
-            await m.addColumn(trackingSessions, trackingSessions.note);
-          }
-          if (from < 3) {
-            await m.addColumn(users, users.firebaseUid);
-            await m.addColumn(users, users.authProvider);
-            await m.addColumn(users, users.linkedAt);
-            await m.addColumn(devices, devices.firebaseUid);
-            await m.addColumn(devices, devices.environment);
-            await m.addColumn(devices, devices.lastSeenAt);
-          }
-          if (from < 4) {
-            await m.addColumn(screenshots, screenshots.taskId);
-            await m.addColumn(screenshots, screenshots.takenDay);
-            await m.addColumn(screenshots, screenshots.metadataJson);
-          }
-          if (from < 5) {
-            await m.addColumn(users, users.role);
-          }
-          if (from < 6) {
-            await m.addColumn(users, users.firstName);
-            await m.addColumn(users, users.lastName);
-            await m.addColumn(users, users.profileImage);
-            await m.addColumn(users, users.department);
-            await m.addColumn(users, users.designation);
-            await m.addColumn(users, users.organization);
-            await m.addColumn(users, users.userDataJson);
-          }
-          if (from < 7) {
-            await m.addColumn(screenshots, screenshots.uploadStatus);
-            await m.addColumn(screenshots, screenshots.s3ObjectKey);
-            await m.addColumn(screenshots, screenshots.uploadedAt);
-          }
-        },
-      );
+    onCreate: (m) async => m.createAll(),
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.createTable(devices);
+        await m.createTable(workspaces);
+        await m.createTable(clients);
+        await m.createTable(projects);
+        await m.createTable(tasks);
+        await m.createTable(idleIntervals);
+        await m.createTable(appUsageIntervals);
+        await m.createTable(screenshots);
+        await m.createTable(appSettings);
+        await m.createTable(permissionStates);
+        await m.createTable(syncOutbox);
+        await m.createTable(auditEvents);
+        await m.addColumn(trackingSessions, trackingSessions.workspaceId);
+        await m.addColumn(trackingSessions, trackingSessions.projectId);
+        await m.addColumn(trackingSessions, trackingSessions.taskId);
+        await m.addColumn(trackingSessions, trackingSessions.isManual);
+        await m.addColumn(trackingSessions, trackingSessions.note);
+      }
+      if (from < 3) {
+        await m.addColumn(users, users.firebaseUid);
+        await m.addColumn(users, users.authProvider);
+        await m.addColumn(users, users.linkedAt);
+        await m.addColumn(devices, devices.firebaseUid);
+        await m.addColumn(devices, devices.environment);
+        await m.addColumn(devices, devices.lastSeenAt);
+      }
+      if (from < 4) {
+        await m.addColumn(screenshots, screenshots.taskId);
+        await m.addColumn(screenshots, screenshots.takenDay);
+        await m.addColumn(screenshots, screenshots.metadataJson);
+      }
+      if (from < 5) {
+        await m.addColumn(users, users.role);
+      }
+      if (from < 6) {
+        await m.addColumn(users, users.firstName);
+        await m.addColumn(users, users.lastName);
+        await m.addColumn(users, users.profileImage);
+        await m.addColumn(users, users.department);
+        await m.addColumn(users, users.designation);
+        await m.addColumn(users, users.organization);
+        await m.addColumn(users, users.userDataJson);
+      }
+      if (from < 7) {
+        await m.addColumn(screenshots, screenshots.uploadStatus);
+        await m.addColumn(screenshots, screenshots.s3ObjectKey);
+        await m.addColumn(screenshots, screenshots.uploadedAt);
+      }
+      if (from >= 2 && from < 8) {
+        await m.addColumn(screenshots, screenshots.sectionId);
+      }
+    },
+  );
 
   static QueryExecutor _open() {
     return driftDatabase(name: 'witrack');

@@ -290,7 +290,7 @@ class AppShell extends ConsumerWidget {
                   onSignOut: () async {
                     await ref
                         .read(trackingControllerProvider.notifier)
-                        .stopForExit();
+                        .stopForExit(reason: 'logout');
                     await ref.read(authControllerProvider.notifier).signOut();
                     if (context.mounted) context.go('/login');
                   },

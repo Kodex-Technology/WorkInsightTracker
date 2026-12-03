@@ -146,88 +146,114 @@ void main() {
     );
   });
 
-  testWidgets('retry refreshes link without reupload; 422 waits until login', (
-    tester,
-  ) async {
-    final lines = <String>[];
-    await runZoned(
-      () async {
-        final db = AppDatabase(NativeDatabase.memory());
-        final store = _Store(db, _row());
-        final requests = <http.Request>[];
-        var fail = true;
-        final api = TrackerApiController(
-          client: MockClient((request) async {
-            requests.add(request);
-            if (request.url.path.endsWith('/v1/screenshots/url')) {
-              return http.Response(jsonEncode({'url': _freshUrl}), 200);
+  for (final sectionId in <String?>[null, 'persisted-section']) {
+    testWidgets(
+      'retry refreshes link without reupload; 422 waits until login section=$sectionId',
+      (tester) async {
+        final lines = <String>[];
+        await runZoned(
+          () async {
+            final db = AppDatabase(NativeDatabase.memory());
+            final store = _Store(
+              db,
+              _row().copyWith(sectionId: Value(sectionId)),
+            );
+            final requests = <http.Request>[];
+            var fail = true;
+            final api = TrackerApiController(
+              client: MockClient((request) async {
+                requests.add(request);
+                if (request.url.path.endsWith('/v1/screenshots/url')) {
+                  return http.Response(jsonEncode({'url': _freshUrl}), 200);
+                }
+                return fail
+                    ? http.Response('{"errors":{"s3_url":["Bad URL"]}}', 422)
+                    : http.Response('{"message":"saved"}', 201);
+              }),
+            );
+            final container = ProviderContainer(
+              overrides: [
+                authControllerProvider.overrideWith(_Auth.new),
+                trackingEngineProvider.overrideWithValue(_Engine()),
+                settingsRepositoryProvider.overrideWithValue(_Settings(db)),
+                screenshotStoreProvider.overrideWithValue(store),
+                trackerApiControllerProvider.overrideWithValue(api),
+              ],
+            );
+            addTearDown(() async {
+              container.dispose();
+              api.close();
+              await db.close();
+            });
+            container.read(trackingControllerProvider);
+            await tester.pump();
+            (container.read(authControllerProvider.notifier) as _Auth).setUser(
+              _user,
+            );
+            for (var i = 0; i < 10; i++) {
+              await tester.pump(const Duration(milliseconds: 1));
             }
-            return fail
-                ? http.Response('{"errors":{"s3_url":["Bad URL"]}}', 422)
-                : http.Response('{"message":"saved"}', 201);
-          }),
-        );
-        final container = ProviderContainer(
-          overrides: [
-            authControllerProvider.overrideWith(_Auth.new),
-            trackingEngineProvider.overrideWithValue(_Engine()),
-            settingsRepositoryProvider.overrideWithValue(_Settings(db)),
-            screenshotStoreProvider.overrideWithValue(store),
-            trackerApiControllerProvider.overrideWithValue(api),
-          ],
-        );
-        addTearDown(() async {
-          container.dispose();
-          api.close();
-          await db.close();
-        });
-        container.read(trackingControllerProvider);
-        await tester.pump();
-        (container.read(authControllerProvider.notifier) as _Auth).setUser(
-          _user,
-        );
-        for (var i = 0; i < 10; i++) {
-          await tester.pump(const Duration(milliseconds: 1));
-        }
-        expect(store.row.uploadStatus, 'failed');
-        expect(store.row.uploadedAt, isNull);
-        expect(requests.map((r) => r.method), ['GET', 'POST']);
-        expect(requests[1].url.path, endsWith('/tracker/screenshots/metadata'));
-        expect(jsonDecode(requests[1].body), containsPair('s3_url', _freshUrl));
-        expect(
-          jsonDecode(requests[1].body),
-          containsPair('taken_day', '2026-12-02'),
-        );
-        expect(
-          lines.any(
-            (line) =>
-                line.contains('PHP-API-ISSUE:') &&
-                line.contains('"s3_url":["Bad URL"]'),
-          ),
-          isTrue,
-          reason: lines.join('\n'),
-        );
-        await tester.pump(const Duration(seconds: 31));
-        await tester.pump();
-        expect(requests.length, 2);
+            expect(store.row.uploadStatus, 'failed');
+            expect(store.row.uploadedAt, isNull);
+            expect(requests.map((r) => r.method), ['GET', 'POST']);
+            expect(
+              requests[1].url.path,
+              endsWith('/tracker/screenshots/metadata'),
+            );
+            expect(
+              jsonDecode(requests[1].body),
+              containsPair('s3_url', _freshUrl),
+            );
+            expect(
+              jsonDecode(requests[1].body),
+              containsPair('session_id', sectionId ?? 'session'),
+            );
+            expect(
+              jsonDecode(requests[1].body),
+              containsPair('taken_day', '2026-12-02'),
+            );
+            expect(
+              lines.any(
+                (line) =>
+                    line.contains('PHP-API-ISSUE:') &&
+                    line.contains('"s3_url":["Bad URL"]'),
+              ),
+              isTrue,
+              reason: lines.join('\n'),
+            );
+            await tester.pump(const Duration(seconds: 31));
+            await tester.pump();
+            expect(requests.length, 2);
 
-        fail = false;
-        final auth = container.read(authControllerProvider.notifier) as _Auth;
-        auth.setUser(null);
-        auth.setUser(_user);
-        for (var i = 0; i < 10; i++) {
-          await tester.pump();
-        }
-        expect(requests.map((r) => r.method), ['GET', 'POST', 'GET', 'POST']);
-        expect(store.row.uploadStatus, 'uploaded');
+            fail = false;
+            final auth =
+                container.read(authControllerProvider.notifier) as _Auth;
+            auth.setUser(null);
+            auth.setUser(_user);
+            for (var i = 0; i < 10; i++) {
+              await tester.pump();
+            }
+            expect(requests.map((r) => r.method), [
+              'GET',
+              'POST',
+              'GET',
+              'POST',
+            ]);
+            expect(
+              jsonDecode(requests[3].body),
+              containsPair('session_id', sectionId ?? 'session'),
+            );
+            expect(store.row.uploadStatus, 'uploaded');
+          },
+          zoneSpecification: ZoneSpecification(
+            print: (self, parent, zone, line) {
+              lines.add(line);
+            },
+          ),
+        );
       },
-      zoneSpecification: ZoneSpecification(
-        print: (self, parent, zone, line) {
-          lines.add(line);
-        },
-      ),
     );
-  });
+  }
 
   testWidgets('invalid retry link leaves the row failed without PHP call', (
     tester,

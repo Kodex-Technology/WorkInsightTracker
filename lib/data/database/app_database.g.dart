@@ -5243,6 +5243,17 @@ class $ScreenshotsTable extends Screenshots
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _sectionIdMeta = const VerificationMeta(
+    'sectionId',
+  );
+  @override
+  late final GeneratedColumn<String> sectionId = GeneratedColumn<String>(
+    'section_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _projectIdMeta = const VerificationMeta(
     'projectId',
   );
@@ -5400,6 +5411,7 @@ class $ScreenshotsTable extends Screenshots
   List<GeneratedColumn> get $columns => [
     id,
     sessionId,
+    sectionId,
     projectId,
     taskId,
     takenDay,
@@ -5439,6 +5451,12 @@ class $ScreenshotsTable extends Screenshots
       );
     } else if (isInserting) {
       context.missing(_sessionIdMeta);
+    }
+    if (data.containsKey('section_id')) {
+      context.handle(
+        _sectionIdMeta,
+        sectionId.isAcceptableOrUnknown(data['section_id']!, _sectionIdMeta),
+      );
     }
     if (data.containsKey('project_id')) {
       context.handle(
@@ -5566,6 +5584,10 @@ class $ScreenshotsTable extends Screenshots
         DriftSqlType.string,
         data['${effectivePrefix}session_id'],
       )!,
+      sectionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}section_id'],
+      ),
       projectId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}project_id'],
@@ -5634,6 +5656,7 @@ class $ScreenshotsTable extends Screenshots
 class Screenshot extends DataClass implements Insertable<Screenshot> {
   final String id;
   final String sessionId;
+  final String? sectionId;
   final String? projectId;
   final String? taskId;
 
@@ -5655,6 +5678,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
   const Screenshot({
     required this.id,
     required this.sessionId,
+    this.sectionId,
     this.projectId,
     this.taskId,
     this.takenDay,
@@ -5675,6 +5699,9 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['session_id'] = Variable<String>(sessionId);
+    if (!nullToAbsent || sectionId != null) {
+      map['section_id'] = Variable<String>(sectionId);
+    }
     if (!nullToAbsent || projectId != null) {
       map['project_id'] = Variable<String>(projectId);
     }
@@ -5710,6 +5737,9 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
     return ScreenshotsCompanion(
       id: Value(id),
       sessionId: Value(sessionId),
+      sectionId: sectionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sectionId),
       projectId: projectId == null && nullToAbsent
           ? const Value.absent()
           : Value(projectId),
@@ -5749,6 +5779,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
     return Screenshot(
       id: serializer.fromJson<String>(json['id']),
       sessionId: serializer.fromJson<String>(json['sessionId']),
+      sectionId: serializer.fromJson<String?>(json['sectionId']),
       projectId: serializer.fromJson<String?>(json['projectId']),
       taskId: serializer.fromJson<String?>(json['taskId']),
       takenDay: serializer.fromJson<String?>(json['takenDay']),
@@ -5771,6 +5802,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'sessionId': serializer.toJson<String>(sessionId),
+      'sectionId': serializer.toJson<String?>(sectionId),
       'projectId': serializer.toJson<String?>(projectId),
       'taskId': serializer.toJson<String?>(taskId),
       'takenDay': serializer.toJson<String?>(takenDay),
@@ -5791,6 +5823,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
   Screenshot copyWith({
     String? id,
     String? sessionId,
+    Value<String?> sectionId = const Value.absent(),
     Value<String?> projectId = const Value.absent(),
     Value<String?> taskId = const Value.absent(),
     Value<String?> takenDay = const Value.absent(),
@@ -5808,6 +5841,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
   }) => Screenshot(
     id: id ?? this.id,
     sessionId: sessionId ?? this.sessionId,
+    sectionId: sectionId.present ? sectionId.value : this.sectionId,
     projectId: projectId.present ? projectId.value : this.projectId,
     taskId: taskId.present ? taskId.value : this.taskId,
     takenDay: takenDay.present ? takenDay.value : this.takenDay,
@@ -5827,6 +5861,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
     return Screenshot(
       id: data.id.present ? data.id.value : this.id,
       sessionId: data.sessionId.present ? data.sessionId.value : this.sessionId,
+      sectionId: data.sectionId.present ? data.sectionId.value : this.sectionId,
       projectId: data.projectId.present ? data.projectId.value : this.projectId,
       taskId: data.taskId.present ? data.taskId.value : this.taskId,
       takenDay: data.takenDay.present ? data.takenDay.value : this.takenDay,
@@ -5861,6 +5896,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
     return (StringBuffer('Screenshot(')
           ..write('id: $id, ')
           ..write('sessionId: $sessionId, ')
+          ..write('sectionId: $sectionId, ')
           ..write('projectId: $projectId, ')
           ..write('taskId: $taskId, ')
           ..write('takenDay: $takenDay, ')
@@ -5883,6 +5919,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
   int get hashCode => Object.hash(
     id,
     sessionId,
+    sectionId,
     projectId,
     taskId,
     takenDay,
@@ -5904,6 +5941,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
       (other is Screenshot &&
           other.id == this.id &&
           other.sessionId == this.sessionId &&
+          other.sectionId == this.sectionId &&
           other.projectId == this.projectId &&
           other.taskId == this.taskId &&
           other.takenDay == this.takenDay &&
@@ -5923,6 +5961,7 @@ class Screenshot extends DataClass implements Insertable<Screenshot> {
 class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
   final Value<String> id;
   final Value<String> sessionId;
+  final Value<String?> sectionId;
   final Value<String?> projectId;
   final Value<String?> taskId;
   final Value<String?> takenDay;
@@ -5941,6 +5980,7 @@ class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
   const ScreenshotsCompanion({
     this.id = const Value.absent(),
     this.sessionId = const Value.absent(),
+    this.sectionId = const Value.absent(),
     this.projectId = const Value.absent(),
     this.taskId = const Value.absent(),
     this.takenDay = const Value.absent(),
@@ -5960,6 +6000,7 @@ class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
   ScreenshotsCompanion.insert({
     required String id,
     required String sessionId,
+    this.sectionId = const Value.absent(),
     this.projectId = const Value.absent(),
     this.taskId = const Value.absent(),
     this.takenDay = const Value.absent(),
@@ -5985,6 +6026,7 @@ class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
   static Insertable<Screenshot> custom({
     Expression<String>? id,
     Expression<String>? sessionId,
+    Expression<String>? sectionId,
     Expression<String>? projectId,
     Expression<String>? taskId,
     Expression<String>? takenDay,
@@ -6004,6 +6046,7 @@ class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (sessionId != null) 'session_id': sessionId,
+      if (sectionId != null) 'section_id': sectionId,
       if (projectId != null) 'project_id': projectId,
       if (taskId != null) 'task_id': taskId,
       if (takenDay != null) 'taken_day': takenDay,
@@ -6025,6 +6068,7 @@ class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
   ScreenshotsCompanion copyWith({
     Value<String>? id,
     Value<String>? sessionId,
+    Value<String?>? sectionId,
     Value<String?>? projectId,
     Value<String?>? taskId,
     Value<String?>? takenDay,
@@ -6044,6 +6088,7 @@ class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
     return ScreenshotsCompanion(
       id: id ?? this.id,
       sessionId: sessionId ?? this.sessionId,
+      sectionId: sectionId ?? this.sectionId,
       projectId: projectId ?? this.projectId,
       taskId: taskId ?? this.taskId,
       takenDay: takenDay ?? this.takenDay,
@@ -6070,6 +6115,9 @@ class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
     }
     if (sessionId.present) {
       map['session_id'] = Variable<String>(sessionId.value);
+    }
+    if (sectionId.present) {
+      map['section_id'] = Variable<String>(sectionId.value);
     }
     if (projectId.present) {
       map['project_id'] = Variable<String>(projectId.value);
@@ -6124,6 +6172,7 @@ class ScreenshotsCompanion extends UpdateCompanion<Screenshot> {
     return (StringBuffer('ScreenshotsCompanion(')
           ..write('id: $id, ')
           ..write('sessionId: $sessionId, ')
+          ..write('sectionId: $sectionId, ')
           ..write('projectId: $projectId, ')
           ..write('taskId: $taskId, ')
           ..write('takenDay: $takenDay, ')
@@ -10157,6 +10206,7 @@ typedef $$ScreenshotsTableCreateCompanionBuilder =
     ScreenshotsCompanion Function({
       required String id,
       required String sessionId,
+      Value<String?> sectionId,
       Value<String?> projectId,
       Value<String?> taskId,
       Value<String?> takenDay,
@@ -10177,6 +10227,7 @@ typedef $$ScreenshotsTableUpdateCompanionBuilder =
     ScreenshotsCompanion Function({
       Value<String> id,
       Value<String> sessionId,
+      Value<String?> sectionId,
       Value<String?> projectId,
       Value<String?> taskId,
       Value<String?> takenDay,
@@ -10210,6 +10261,11 @@ class $$ScreenshotsTableFilterComposer
 
   ColumnFilters<String> get sessionId => $composableBuilder(
     column: $table.sessionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sectionId => $composableBuilder(
+    column: $table.sectionId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10303,6 +10359,11 @@ class $$ScreenshotsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get sectionId => $composableBuilder(
+    column: $table.sectionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get projectId => $composableBuilder(
     column: $table.projectId,
     builder: (column) => ColumnOrderings(column),
@@ -10388,6 +10449,9 @@ class $$ScreenshotsTableAnnotationComposer
 
   GeneratedColumn<String> get sessionId =>
       $composableBuilder(column: $table.sessionId, builder: (column) => column);
+
+  GeneratedColumn<String> get sectionId =>
+      $composableBuilder(column: $table.sectionId, builder: (column) => column);
 
   GeneratedColumn<String> get projectId =>
       $composableBuilder(column: $table.projectId, builder: (column) => column);
@@ -10477,6 +10541,7 @@ class $$ScreenshotsTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> sessionId = const Value.absent(),
+                Value<String?> sectionId = const Value.absent(),
                 Value<String?> projectId = const Value.absent(),
                 Value<String?> taskId = const Value.absent(),
                 Value<String?> takenDay = const Value.absent(),
@@ -10495,6 +10560,7 @@ class $$ScreenshotsTableTableManager
               }) => ScreenshotsCompanion(
                 id: id,
                 sessionId: sessionId,
+                sectionId: sectionId,
                 projectId: projectId,
                 taskId: taskId,
                 takenDay: takenDay,
@@ -10515,6 +10581,7 @@ class $$ScreenshotsTableTableManager
               ({
                 required String id,
                 required String sessionId,
+                Value<String?> sectionId = const Value.absent(),
                 Value<String?> projectId = const Value.absent(),
                 Value<String?> taskId = const Value.absent(),
                 Value<String?> takenDay = const Value.absent(),
@@ -10533,6 +10600,7 @@ class $$ScreenshotsTableTableManager
               }) => ScreenshotsCompanion.insert(
                 id: id,
                 sessionId: sessionId,
+                sectionId: sectionId,
                 projectId: projectId,
                 taskId: taskId,
                 takenDay: takenDay,

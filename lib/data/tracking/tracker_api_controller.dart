@@ -167,7 +167,7 @@ class TrackerApiController {
       // ignore: avoid_print
       print(
         '[witrack.screenshots] PHP-API-ISSUE: POST ${uri.path} '
-        'status=network_error response=$excerpt',
+        'status=network_error response=$excerpt section=$sessionId',
       );
       rethrow;
     }
@@ -184,7 +184,7 @@ class TrackerApiController {
       // ignore: avoid_print
       print(
         '[witrack.screenshots] PHP-API-ISSUE: POST ${uri.path} '
-        'status=${response.statusCode} response=$excerpt',
+        'status=${response.statusCode} response=$excerpt section=$sessionId',
       );
       throw ScreenshotMetadataException(
         statusCode: response.statusCode,
@@ -464,9 +464,8 @@ class TrackerApiController {
     var page = 1;
     var lastPage = 1;
     do {
-      final listingUri = AppEnv.apiUri(
-        'tracker/screenshots',
-      ).replace(queryParameters: {...query, 'page': '$page'});
+      final listingUri = AppEnv.apiUri('tracker/screenshots')
+          .replace(queryParameters: {...query, 'page': '$page'});
       final response = await _client.get(listingUri, headers: _headers(user));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('Screenshot listing failed (${response.statusCode}).');
@@ -494,9 +493,8 @@ class TrackerApiController {
     required AuthUser user,
     required String objectKey,
   }) async {
-    final uri = AppEnv.s3SigningApiUri(
-      'v1/screenshots/url',
-    ).replace(queryParameters: {'objectKey': objectKey});
+    final uri = AppEnv.s3SigningApiUri('v1/screenshots/url')
+        .replace(queryParameters: {'objectKey': objectKey});
     final response = await _client.get(uri, headers: _uploaderHeaders(user));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       if (response.statusCode == 401) {

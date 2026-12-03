@@ -10,6 +10,56 @@ import 'package:witrack/data/screenshots/screenshot_store.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('v7 migration preserves legacy screenshots and v8 section IDs survive reopening', () async {
+    final directory = await Directory.systemTemp.createTemp('witrack_v7_');
+    final file = File('${directory.path}/tracker.sqlite');
+    var database = AppDatabase(NativeDatabase(file));
+    addTearDown(() async {
+      await database.close();
+      await directory.delete(recursive: true);
+    });
+    final store = ScreenshotStore(database);
+    final legacy = await store.persistCapture(
+      sessionId: 'legacy-session',
+      displayIndex: 0,
+      width: 1,
+      height: 1,
+      pngBytes: Uint8List.fromList([1]),
+      persistImage: false,
+    );
+    await database.customStatement(
+      'ALTER TABLE screenshots DROP COLUMN section_id',
+    );
+    await database.customStatement('PRAGMA user_version = 7');
+    await database.close();
+
+    database = AppDatabase(NativeDatabase(file));
+    final migrated = await database.select(database.screenshots).getSingle();
+    expect(migrated.id, legacy.id);
+    expect(migrated.sessionId, 'legacy-session');
+    expect(migrated.sectionId, isNull);
+    final version = await database
+        .customSelect('PRAGMA user_version')
+        .getSingle();
+    expect(version.read<int>('user_version'), 8);
+    final row = await ScreenshotStore(database).persistCapture(
+      sessionId: 'local-segment',
+      sectionId: 'backend-section',
+      displayIndex: 1,
+      width: 1,
+      height: 1,
+      pngBytes: Uint8List.fromList([2]),
+      persistImage: false,
+    );
+    await database.close();
+    database = AppDatabase(NativeDatabase(file));
+    final reopened = await (database.select(
+      database.screenshots,
+    )..where((shot) => shot.id.equals(row.id))).getSingle();
+    expect(reopened.sectionId, 'backend-section');
+    expect(reopened.sessionId, 'local-segment');
+  });
+
   test(
     'screenshot encryption falls back when secure storage is unavailable',
     () async {

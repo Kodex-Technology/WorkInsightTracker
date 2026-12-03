@@ -164,7 +164,13 @@ class MethodChannelTrackingEngine implements TrackingEngine {
 
       if (status != _lastStatus) {
         _lastStatus = status;
-        _statusController.add(TrackingStatusEvent(status: status, at: at));
+        _statusController.add(
+          TrackingStatusEvent(
+            status: status,
+            at: at,
+            secondsSinceLastInput: map['secondsSinceLastInput'] as int?,
+          ),
+        );
       }
       final windowTitle = _collectWindowTitles
           ? map['windowTitle'] as String?

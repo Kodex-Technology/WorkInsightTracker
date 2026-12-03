@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 abstract final class ScreenshotPipelineLog {
+  static T inSection<T>(String id, T Function() action) =>
+      runZoned(action, zoneValues: {#screenshotSection: id});
+
   static void startup({
     required String apiBaseUrl,
     required String signingBaseUrl,
@@ -11,7 +15,7 @@ abstract final class ScreenshotPipelineLog {
     print(
       '[witrack.screenshots] [startup] API_BASE_URL=$apiBaseUrl '
       'S3_SIGNING_API_BASE_URL=$signingBaseUrl APP_ENV=$appEnvironment '
-      'tokenPresent=${tokenPresent ? 'yes' : 'no'}',
+      'tokenPresent=${tokenPresent ? 'yes' : 'no'} section=none',
     );
   }
 
@@ -19,9 +23,12 @@ abstract final class ScreenshotPipelineLog {
       screenshotId.substring(0, screenshotId.length.clamp(0, 8));
 
   static void step(String screenshotId, String phase, String details) {
+    final context = details.contains('section=')
+        ? ''
+        : ' section=${Zone.current[#screenshotSection] ?? 'none'}';
     // ignore: avoid_print
     print(
-      '[witrack.screenshots] [${correlationId(screenshotId)}] [$phase] $details',
+      '[witrack.screenshots] [${correlationId(screenshotId)}] [$phase] $details$context',
     );
   }
 
