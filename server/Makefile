@@ -4,6 +4,7 @@ SSH_HOST ?= kodex_ems
 REMOTE_DIR ?= /var/www/html/uploader
 APP_NAME ?= uploader-api
 APP_PORT ?= 8791
+ENV_SOURCE ?= $(CURDIR)/../.env.production
 
 .PHONY: help build deploy rollback push-env logs status
 
@@ -28,7 +29,7 @@ rollback:
 
 push-env:
 	@read -r -p "Merge API_BASE_URL into $(REMOTE_DIR)/shared/.env on $(SSH_HOST)? [y/N] " answer; case "$$answer" in y|Y|yes|YES) ;; *) echo "Cancelled"; exit 1;; esac
-	@value=$$(sed -n 's/^API_BASE_URL=//p' "$(CURDIR)/.env.example" | tail -n 1); \
+	@value=$$(sed -n 's/^API_BASE_URL=//p' "$(ENV_SOURCE)" | tail -n 1); \
 	case "$$value" in https://*) ;; *) echo "API_BASE_URL must use HTTPS" >&2; exit 1;; esac; \
 	echo "Setting API_BASE_URL=$$value"; \
 	printf '%s\n' "$$value" | ssh "$(SSH_HOST)" "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$$PATH; set -e; file='$(REMOTE_DIR)/shared/.env'; tmp=\$$file.tmp; test -f \$$file; IFS= read -r value; awk -v value=\"\$$value\" 'BEGIN { found=0 } /^API_BASE_URL=/ { print \"API_BASE_URL=\" value; found=1; next } { print } END { if (!found) print \"API_BASE_URL=\" value }' \$$file > \$$tmp; chmod 600 \$$tmp; mv \$$tmp \$$file"
