@@ -152,6 +152,7 @@ function Invoke-WindowsInstallerBuild {
             if ($part -gt 65535) { throw 'Windows version components must not exceed 65535.' }
         }
         $versionInfo = $parts -join '.'
+        Invoke-Checked -Executable $python -Arguments ($pythonPrefix + @('tool/version.py', 'check-windows')) -Step 'Check Windows release version'
         Write-Output "Packaging WorkInsight Tracker $version with Flutter $($sdk.frameworkVersion)."
 
         Invoke-Checked -Executable $flutter -Arguments ($flutterPrefix + @('pub', 'get')) -Step 'Resolve Flutter dependencies'
@@ -167,6 +168,15 @@ function Invoke-WindowsInstallerBuild {
             if (-not (Test-Path -LiteralPath (Join-Path $release $file) -PathType Leaf)) {
                 throw "Release verification failed: $file is missing from $release"
             }
+        }
+        $exeVersion = (Get-Item -LiteralPath (Join-Path $release 'witrack.exe')).VersionInfo
+        $expectedParts = @($parts[0], $parts[1], $parts[2], $parts[3])
+        $actualParts = @(
+            $exeVersion.FileMajorPart, $exeVersion.FileMinorPart,
+            $exeVersion.FileBuildPart, $exeVersion.FilePrivatePart
+        )
+        if (($actualParts -join '.') -ne ($expectedParts -join '.')) {
+            throw "Windows executable version mismatch: expected $($expectedParts -join '.'), found $($actualParts -join '.')."
         }
         Write-Output 'Release files verified; x64 VC++ CRT bundled app-locally.'
 
@@ -186,6 +196,7 @@ function Invoke-WindowsInstallerBuild {
             throw "ISCC completed but did not produce $installer"
         }
         Copy-Item -LiteralPath $installer -Destination $latest -Force
+        Invoke-Checked -Executable $python -Arguments ($pythonPrefix + @('tool/version.py', 'release', 'window', '--file', $installer)) -Step 'Record Windows release'
         Write-Output "`nInstaller: $installer`nCopy:      $latest"
         Write-Output 'Unsigned installer: SmartScreen may show Windows protected your PC. Use More info > Run anyway only for a trusted build.'
     } finally {

@@ -5,7 +5,7 @@ BUILD_DIR=${1:?Build directory required}
 DMG_PATH=${2:?DMG path required}
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-APP="$BUILD_DIR/Witrack.app"
+APP="$BUILD_DIR/WorkInsight Tracker.app"
 ENTITLEMENTS="$ROOT/macos/Runner/Release.entitlements"
 VOLUME_NAME="WorkInsight Tracker"
 WORK=""
@@ -99,7 +99,7 @@ fi
 # A multi-resolution TIFF lets Finder select 1x/2x at the same logical size.
 tiffutil -cathidpicheck "$WORK/artwork/background.png" "$WORK/artwork/background@2x.png" \
     -out "$WORK/background.tiff"
-ditto "$APP" "$WORK/source/Witrack.app"
+ditto "$APP" "$WORK/source/WorkInsight Tracker.app"
 
 if command -v create-dmg >/dev/null 2>&1; then
     # Configure the filesystem directly: Finder Apple Events can time out in CI
@@ -137,9 +137,9 @@ hdiutil verify "$DMG_PATH"
 MOUNT="$WORK/mount"
 hdiutil attach "$DMG_PATH" -readonly -nobrowse -mountpoint "$MOUNT"
 ls -la "$MOUNT"
-[[ -d "$MOUNT/Witrack.app" && -d "$MOUNT/.background" ]]
+[[ -d "$MOUNT/WorkInsight Tracker.app" && -d "$MOUNT/.background" ]]
 [[ "$(readlink "$MOUNT/Applications")" == /Applications ]]
-codesign --verify --deep --strict --verbose=2 "$MOUNT/Witrack.app"
+codesign --verify --deep --strict --verbose=2 "$MOUNT/WorkInsight Tracker.app"
 hdiutil detach "$MOUNT"
 MOUNT=""
 ls -lh "$DMG_PATH"

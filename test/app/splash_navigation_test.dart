@@ -2,12 +2,15 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:witrack/app/router.dart';
 import 'package:witrack/app/witrack_app.dart';
 import 'package:witrack/core/constants/app_constants.dart';
 import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/data/database/app_database.dart';
+import 'package:witrack/data/app_update/app_update_service.dart';
 import 'package:witrack/data/providers.dart';
 import 'package:witrack/data/settings/settings_repository.dart';
 import 'package:witrack/features/auth/auth_controller.dart';
@@ -16,6 +19,28 @@ class _LoadingAuthController extends AuthController {
   @override
   AuthState build() => const AuthState();
 }
+
+class _BlockedUpdateController extends AppUpdateController {
+  @override
+  AppUpdateState build() => const AppUpdateState(
+    installedVersion: '1.0.0',
+    requiredVersion: '2.0.0',
+    source: 'server',
+    shouldBlock: true,
+  );
+}
+
+final appUpdateHttpClientProviderOverride = appUpdateHttpClientProvider
+    .overrideWith((ref) {
+      final client = MockClient(
+        (_) async => http.Response(
+          '{"success":true,"data":[{"platform":"mac","app_version":"1.0.0"},{"platform":"window","app_version":"1.0.0"}]}',
+          200,
+        ),
+      );
+      ref.onDispose(client.close);
+      return client;
+    });
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +72,7 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
           appDatabaseProvider.overrideWithValue(db),
+          appUpdateHttpClientProviderOverride,
         ],
         child: const WitrackApp(),
       ),
@@ -69,6 +95,7 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         appDatabaseProvider.overrideWithValue(db),
+        appUpdateHttpClientProviderOverride,
       ],
     );
     await container.read(authRepositoryProvider).signInLocalAdmin();
@@ -130,6 +157,7 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         appDatabaseProvider.overrideWithValue(db),
+        appUpdateHttpClientProviderOverride,
       ],
     );
     await container.read(authRepositoryProvider).signInLocalAdmin();
@@ -175,6 +203,7 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         appDatabaseProvider.overrideWithValue(db),
+        appUpdateHttpClientProviderOverride,
         authControllerProvider.overrideWith(_LoadingAuthController.new),
       ],
     );
@@ -211,6 +240,7 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
           appDatabaseProvider.overrideWithValue(db),
+          appUpdateHttpClientProviderOverride,
         ],
       );
       final onboardingCompleted = role != 'Manager';
@@ -259,4 +289,46 @@ void main() {
       expect(find.text('Admin console'), findsNothing);
     });
   }
+
+  testWidgets(
+    'update-required guard blocks login and deep-link login locations',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = AppDatabase(NativeDatabase.memory());
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          appDatabaseProvider.overrideWithValue(db),
+          appUpdateControllerProvider.overrideWith(
+            _BlockedUpdateController.new,
+          ),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const WitrackApp(),
+        ),
+      );
+      final router = container.read(routerProvider);
+      expect(container.read(appUpdateControllerProvider).shouldBlock, isTrue);
+      for (final location in ['/login', '/login?deep_link_callback=1']) {
+        router.go(location);
+        await tester.pumpAndSettle();
+        expect(
+          router.routerDelegate.currentConfiguration.uri.path,
+          '/update-required',
+        );
+        expect(
+          find.textContaining('Please install the latest version to continue.'),
+          findsOneWidget,
+        );
+      }
+    },
+  );
 }

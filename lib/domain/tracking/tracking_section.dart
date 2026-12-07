@@ -5,6 +5,9 @@ class TrackingSection {
     required this.startedAt,
     required this.idleBaselineMs,
     required this.pausedBaselineMs,
+    this.userId,
+    this.projectId,
+    this.note,
   }) : id = const Uuid().v4(),
        lastUpdateAt = startedAt;
 
@@ -12,9 +15,11 @@ class TrackingSection {
   final DateTime startedAt;
   final int idleBaselineMs;
   final int pausedBaselineMs;
+  final String? userId;
+  final String? projectId;
+  final String? note;
   DateTime lastUpdateAt;
   int screenshotCount = 0;
-  Future<void> pending = Future.value();
 
   DateTime endAt(DateTime eventAt, {int? secondsSinceLastInput}) {
     var end = secondsSinceLastInput == null

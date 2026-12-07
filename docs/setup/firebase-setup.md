@@ -1,4 +1,4 @@
-# Firebase setup (Witrack)
+# Firebase setup (WorkInsight Tracker)
 
 Guided procedure for **real** Google Authentication via Firebase on Windows and macOS. Emulator Suite may help with Admin API tests; it is **not** a substitute for a real Google sign-in smoke test.
 
@@ -22,8 +22,8 @@ Guided procedure for **real** Google Authentication via Firebase on Windows and 
 Never point a production build at the development project.
 
 ```bash
-firebase projects:create witrack-dev --display-name "Witrack Dev"
-firebase projects:create witrack-prod --display-name "Witrack Prod"
+firebase projects:create witrack-dev --display-name "WorkInsight Tracker Dev"
+firebase projects:create witrack-prod --display-name "WorkInsight Tracker Prod"
 ```
 
 If CLI create fails (quota/permissions), create both projects in the [Firebase Console](https://console.firebase.google.com/).
@@ -50,7 +50,7 @@ In Google Cloud Console (same project) → APIs & Services → Credentials:
 
 1. Create OAuth client ID type **Desktop app**.
 2. Copy client ID into `GOOGLE_OAUTH_DESKTOP_CLIENT_ID` (public client; **no client secret** in the desktop app).
-3. Authorized redirect URIs must allow loopback, e.g. `http://127.0.0.1` / `http://localhost` (Google desktop clients typically allow loopback with any port for installed apps). Witrack listens on `http://127.0.0.1:<ephemeral>/callback`.
+3. Authorized redirect URIs must allow loopback, e.g. `http://127.0.0.1` / `http://localhost` (Google desktop clients typically allow loopback with any port for installed apps). WorkInsight Tracker listens on `http://127.0.0.1:<ephemeral>/callback`.
 
 ## 4. Firestore
 
@@ -115,4 +115,4 @@ Use `.env` for development. Production packages use `.env.production` and must s
 
 ## Diagnostics without credentials
 
-If Firebase/OAuth fields are empty, Witrack shows a **setup missing** state on the login screen, lists missing keys (no secrets), and keeps development local login available when `ENABLE_LOCAL_DEV_AUTH=true`. Tracking features stay operational for local sessions.
+If Firebase/OAuth fields are empty, WorkInsight Tracker shows a **setup missing** state on the login screen, lists missing keys (no secrets), and keeps development local login available when `ENABLE_LOCAL_DEV_AUTH=true`. Tracking features stay operational for local sessions.

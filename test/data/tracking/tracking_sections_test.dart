@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
@@ -28,6 +29,48 @@ const _user = AuthUser(
   displayName: 'Test',
   token: 'test-token',
 );
+
+class _MaximumRandom implements Random {
+  @override
+  bool nextBool() => true;
+
+  @override
+  double nextDouble() => 0.999999;
+
+  @override
+  int nextInt(int max) => max - 1;
+}
+
+void _expectAttendanceSequence(
+  List<Map<String, dynamic>> requests, {
+  required int start,
+  required List<int> allowedOffsets,
+}) {
+  expect(requests, isNotEmpty);
+  final id = requests.first['id'];
+  expect(id, isA<String>());
+  var offsetIndex = 0;
+  for (final body in requests) {
+    final offset = (body['to'] as int) - start;
+    final nextIndex = allowedOffsets.indexOf(offset, offsetIndex);
+    expect(
+      nextIndex,
+      isNonNegative,
+      reason: 'Unexpected attendance offset $offset',
+    );
+    offsetIndex = nextIndex;
+    expect(body, {
+      'id': id,
+      'employmentId': 'user',
+      'from': start,
+      'to': start + offset,
+      'idleMs': 0,
+      'pausedMs': 0,
+      'note': '',
+      'projectId': null,
+    });
+  }
+}
 
 class _Auth extends AuthController {
   @override
@@ -220,7 +263,7 @@ class _Harness {
         screenshotStoreProvider.overrideWithValue(store),
         trackerApiControllerProvider.overrideWithValue(api),
         trackingControllerProvider.overrideWith(
-          () => TrackingController(now: () => now),
+          () => TrackingController(now: () => now, random: _MaximumRandom()),
         ),
       ],
     );
@@ -251,8 +294,14 @@ class _Harness {
   int signerRequests = 0;
   Completer<http.Response>? blockAttendance;
   Future<void> advance(WidgetTester tester, Duration by) async {
-    now = now.add(by);
-    await tester.pump(by);
+    var remaining = by;
+    const tick = Duration(seconds: 1);
+    while (remaining > Duration.zero) {
+      final step = remaining > tick ? tick : remaining;
+      now = now.add(step);
+      await tester.pump(step);
+      remaining -= step;
+    }
     await flush(tester);
   }
 
@@ -351,12 +400,10 @@ void main() {
         rows.fold<int>(0, (sum, row) => sum + row.pausedMs),
         const Duration(minutes: 2).inMilliseconds,
       );
-      expect(
-        await harness.container
-            .read(sessionRepositoryProvider)
-            .trackedToday('user', now: harness.now.toLocal()),
-        const Duration(minutes: 11),
-      );
+      final trackedToday = await harness.container
+          .read(sessionRepositoryProvider)
+          .trackedToday('user', now: harness.now.toLocal());
+      expect(trackedToday, const Duration(minutes: 11));
       expect(
         harness.attendance.every(
           (body) => body['pausedMs'] == 0 && body['idleMs'] == 0,
@@ -425,15 +472,20 @@ void main() {
       expect(rows.map((row) => row.sessionId).toSet(), hasLength(5));
       expect(harness.metadata, hasLength(10));
       expect(harness.metadata.map((body) => body['session_id']).toSet(), {id});
-      expect(harness.attendance, hasLength(6));
-      expect(harness.attendance.map((body) => body['id']).toSet(), {id});
+      _expectAttendanceSequence(
+        harness.attendance,
+        start: start,
+        allowedOffsets: [
+          0,
+          for (var second = 5; second <= 60; second += 5) second,
+          for (var minute = 1; minute < 5; minute++) ...[
+            for (var second = 1; second <= 56; second += 5)
+              minute * 60 + second,
+            (minute + 1) * 60,
+          ],
+        ],
+      );
       expect(harness.attendance.last, containsPair('to', start + 300));
-      for (final body in harness.attendance) {
-        expect(body['from'], start);
-        expect(body['to'] as int, greaterThanOrEqualTo(start));
-        expect(body['idleMs'], 0);
-        expect(body['pausedMs'], 0);
-      }
     },
   );
 
@@ -562,12 +614,34 @@ void main() {
         await harness.controller.stopForExit();
       }
       await harness.flush(tester);
-      expect(harness.attendance, hasLength(2));
-      expect(harness.attendance.last['id'], harness.attendance.first['id']);
-      expect(
-        harness.attendance.last['to'],
-        (harness.attendance.first['from'] as int) + 5,
+      expect(harness.attendance.first, {
+        'id': isA<String>(),
+        'employmentId': 'user',
+        'from': DateTime.utc(2026, 12, 3, 10).millisecondsSinceEpoch ~/ 1000,
+        'to': DateTime.utc(2026, 12, 3, 10).millisecondsSinceEpoch ~/ 1000,
+        'idleMs': 0,
+        'pausedMs': 0,
+        'note': '',
+        'projectId': null,
+      });
+      _expectAttendanceSequence(
+        harness.attendance,
+        start: harness.attendance.first['from'] as int,
+        allowedOffsets: [0, 5],
       );
+      final row = await harness.container
+          .read(attendanceOutboxRepositoryProvider)
+          .getSection(harness.attendance.first['id'] as String);
+      if (row == null) fail('Expected persisted attendance outbox row.');
+      expect(row.closed, isTrue);
+      if (reason != 'logout') {
+        expect(row.status, 'synced');
+        expect(
+          harness.attendance.last['to'],
+          harness.now.millisecondsSinceEpoch ~/ 1000,
+        );
+      }
+      expect(row.lastTo.toUtc(), harness.now);
     });
   }
 
@@ -586,12 +660,24 @@ void main() {
         harness.container.read(trackingControllerProvider).status,
         TrackingStatus.stopped,
       );
-      expect(harness.attendance, hasLength(2));
+      final first = harness.attendance.first;
+      final start =
+          DateTime.utc(2026, 12, 3, 10).millisecondsSinceEpoch ~/ 1000;
+      expect(first['from'], start);
+      expect(first['to'], start);
+      _expectAttendanceSequence(
+        harness.attendance,
+        start: start,
+        allowedOffsets: [0, 1],
+      );
+      expect(harness.attendance.last['to'], start + 1);
+      final rows = await harness.db.select(harness.db.attendanceOutbox).get();
+      expect(rows.single.closed, isTrue);
     },
   );
 
   testWidgets(
-    'failed final close attempts three times without blocking pause',
+    'failed final close stays pending and retries without blocking pause',
     (tester) async {
       final harness = _Harness(tester);
       await harness.start(tester);
@@ -599,15 +685,14 @@ void main() {
       await harness.controller.pause();
       await harness.flush(tester);
       expect(harness.engine.status, TrackingStatus.paused);
-      await harness.advance(tester, const Duration(milliseconds: 250));
-      await harness.advance(tester, const Duration(milliseconds: 500));
-      expect(harness.attendance, hasLength(4));
-      expect(harness.attendance.skip(1).map((body) => body['id']).toSet(), {
-        harness.attendance.first['id'],
-      });
+      final row = await harness.container
+          .read(attendanceOutboxRepositoryProvider)
+          .getSection(harness.attendance.first['id'] as String);
+      expect(row?.closed, isTrue);
+      expect(row?.status, 'pending');
       expect(
         harness.container.read(trackingControllerProvider).errorMessage,
-        contains('3 attempts'),
+        isNull,
       );
     },
   );
@@ -619,8 +704,21 @@ void main() {
     await harness.start(tester);
     harness.failAttendance = false;
     await harness.advance(tester, const Duration(minutes: 1));
-    expect(harness.attendance, hasLength(2));
-    expect(harness.attendance.last['id'], harness.attendance.first['id']);
+    final start = DateTime.utc(2026, 12, 3, 10).millisecondsSinceEpoch ~/ 1000;
+    _expectAttendanceSequence(
+      harness.attendance,
+      start: start,
+      allowedOffsets: [
+        0,
+        for (var second = 30; second <= 60; second += 5) second,
+      ],
+    );
+    expect(harness.attendance.last['to'], start + 60);
+    final row = await harness.container
+        .read(attendanceOutboxRepositoryProvider)
+        .getSection(harness.attendance.first['id'] as String);
+    expect(row?.status, 'synced');
+    expect(row?.syncedTo, row?.lastTo);
     expect(harness.metadata, hasLength(2));
   });
 
@@ -630,13 +728,15 @@ void main() {
     final harness = _Harness(tester)
       ..blockAttendance = Completer<http.Response>();
     await harness.start(tester);
-    await harness.advance(tester, const Duration(minutes: 1));
-    expect(harness.metadata, hasLength(2));
+    await harness.controller.captureTestScreenshot();
+    await harness.flush(tester);
+    expect(harness.metadata, isEmpty);
     await harness.controller.pause();
     expect(harness.engine.status, TrackingStatus.paused);
     harness.blockAttendance!.complete(http.Response('{}', 200));
     harness.blockAttendance = null;
     await harness.flush(tester);
+    expect(harness.metadata, hasLength(2));
   });
 
   testWidgets('auto-pause after idle does not close section a second time', (
@@ -648,7 +748,18 @@ void main() {
     harness.engine.emit(TrackingStatus.idle, idleAge: 20);
     await harness.flush(tester);
     expect(harness.engine.status, TrackingStatus.paused);
-    expect(harness.attendance, hasLength(2));
+    final first = harness.attendance.first;
+    final start = DateTime.utc(2026, 12, 3, 10).millisecondsSinceEpoch ~/ 1000;
+    expect(first['from'], start);
+    expect(first['to'], start);
+    _expectAttendanceSequence(
+      harness.attendance,
+      start: start,
+      allowedOffsets: [
+        for (var second = 0; second <= 40; second += 5) second,
+        20,
+      ],
+    );
     expect(
       harness.attendance.last['to'],
       (harness.attendance.first['from'] as int) + 20,

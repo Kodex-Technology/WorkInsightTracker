@@ -15,6 +15,8 @@ BUILD_DIR := build/macos/Build/Products/Release
 DIST_DIR := dist
 DMG_NAME ?= WorkInsightTracker.dmg
 DMG_PATH := $(DIST_DIR)/$(DMG_NAME)
+BUMP ?= patch
+VERSION ?=
 
 .PHONY: help install cleare clean run-mac create-dmg create-exe create-windows
 
@@ -43,8 +45,21 @@ run-mac:
 
 create-dmg:
 	@python3 tool/validate_release_config.py .env.production
-	$(FLUTTER) build macos --release --dart-define-from-file=.env.production
-	@bash tool/create_dmg.sh "$(BUILD_DIR)" "$(DMG_PATH)"
+	@set -e; \
+	backup=""; \
+	if [ -n "$(VERSION)" ]; then \
+		python3 tool/version.py set "$(VERSION)"; \
+	elif [ "$(BUMP)" != "none" ]; then \
+		backup=$$(mktemp); \
+		cp pubspec.yaml "$$backup"; \
+		trap 'exit_code=$$?; if [ $$exit_code -ne 0 ]; then cp "$$backup" pubspec.yaml; echo "Build failed; restored pubspec.yaml" >&2; fi; rm -f "$$backup"' EXIT; \
+		python3 tool/version.py bump "$(BUMP)"; \
+	else \
+		python3 tool/version.py show; \
+	fi; \
+	$(FLUTTER) build macos --release --dart-define-from-file=.env.production; \
+	bash tool/create_dmg.sh "$(BUILD_DIR)" "$(DMG_PATH)"; \
+	python3 tool/version.py release mac --file "$(DMG_PATH)" --app "$(BUILD_DIR)/WorkInsight Tracker.app"
 
 create-windows: create-exe
 

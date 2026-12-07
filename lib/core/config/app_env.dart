@@ -176,6 +176,29 @@ abstract final class AppEnv {
       ).toLowerCase() ==
       'true';
 
+  static String? get appDownloadUrl {
+    final value = _value(
+      'APP_DOWNLOAD_URL',
+      const String.fromEnvironment('APP_DOWNLOAD_URL', defaultValue: ''),
+    ).trim();
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return value;
+  }
+
+  static String? get appVersionOverride {
+    final value = _value(
+      'APP_VERSION_OVERRIDE',
+      const String.fromEnvironment('APP_VERSION_OVERRIDE', defaultValue: ''),
+    ).trim();
+    return value.isEmpty ? null : value;
+  }
+
   /// Resolves an API endpoint against the configured server base, appending
   /// `/api/` exactly once when the configured URL is only an origin.
   static Uri apiUri(String endpoint) {

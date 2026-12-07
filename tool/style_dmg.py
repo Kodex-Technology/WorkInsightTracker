@@ -41,12 +41,12 @@ def style(volume: Path) -> None:
             "scrollPositionX": 0.0,
             "scrollPositionY": 0.0,
         }
-        store["Witrack.app"]["Iloc"] = (170, 216)
+        store["WorkInsight Tracker.app"]["Iloc"] = (170, 216)
         store["Applications"]["Iloc"] = (490, 216)
     with DSStore.open(str(volume / ".DS_Store"), "r") as store:
         assert store["."]["bwsp"]["ShowToolbar"] is False
         assert store["."]["icvp"]["backgroundType"] == 2
-        assert store["Witrack.app"]["Iloc"] == (170, 216)
+        assert store["WorkInsight Tracker.app"]["Iloc"] == (170, 216)
         assert store["Applications"]["Iloc"] == (490, 216)
     print("Finder layout verified: 660x400, 112px icons, background, no toolbar/sidebar.")
 

@@ -1,5 +1,5 @@
 {
-  "APP_NAME": "Witrack",
+  "APP_NAME": "WorkInsight Tracker",
   "APP_ENV": "production",
   "API_BASE_URL": "https://dev.kodextech.com/WorkInsight-Backend-PHP/api/",
   "S3_SIGNING_API_BASE_URL": "https://uploader.workinsight.net/api/",

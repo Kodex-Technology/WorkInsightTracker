@@ -5,10 +5,12 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:witrack/app/witrack_app.dart';
 import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/core/config/feature_prefs_repair.dart';
+import 'package:witrack/data/app_update/app_update_service.dart';
 import 'package:witrack/data/providers.dart';
 
 void main() {
@@ -45,6 +47,17 @@ void main() {
       'S3_SIGNING_API_BASE_URL host=${Uri.parse(AppEnv.s3SigningApiBaseUrl).host}',
     );
     final prefs = await SharedPreferences.getInstance();
+    final packageInfo = await PackageInfo.fromPlatform();
+    final installedVersion = effectiveAppVersion(
+      packageInfo.version,
+      AppEnv.appVersionOverride,
+      isRelease: kReleaseMode,
+    );
+    // ignore: avoid_print
+    print(
+      '[witrack.startup] app_version=$installedVersion '
+      'build=${packageInfo.buildNumber}',
+    );
     await repairFeaturePrefsIfMassDisabled(prefs);
     if (reporter.failed) return;
 
@@ -52,7 +65,10 @@ void main() {
 
     runApp(
       ProviderScope(
-        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          installedAppVersionProvider.overrideWithValue(installedVersion),
+        ],
         child: const WitrackApp(),
       ),
     );
@@ -139,7 +155,7 @@ String _writeStartupError(String message, StackTrace stack) {
     print(
       '[witrack.startup] Could not write startup log; use terminal output.',
     );
-    return 'Console.app: filter by process Witrack, or launch from Terminal.';
+    return 'Console.app: filter by process WorkInsight Tracker, or launch from Terminal.';
   }
 }
 

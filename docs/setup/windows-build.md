@@ -11,6 +11,19 @@ Development reads `.env` from the project directory. Production builds read `.en
 
 To change servers after packaging, edit `.env.production` next to `witrack.exe` and restart the app.
 
+## Release version
+
+Create the macOS release first with `make create-dmg`; this updates the
+`pubspec.yaml` version and prints the backend version to set for `mac` and
+`window`. Commit and push that version, then pull it on Windows before running
+`make create-exe` (or `make create-windows`). Windows never bumps the version
+and checks the built executable's file version. It also refuses to rebuild a
+version still recorded as the previous Windows release in local
+`dist/release-info.json`.
+
+The optional `APP_DOWNLOAD_URL` is an HTTPS web page for the in-app update
+button. It is not an API base URL.
+
 ## Firebase C++ SDK disk requirement
 
 `firebase_core` on Windows downloads `firebase_cpp_sdk_windows_*.zip` (~900MB+) and extracts it under `build/windows/`. Plan for **several GB free** on the drive hosting the project (or set `FIREBASE_CPP_SDK_DIR` to a pre-extracted SDK path).

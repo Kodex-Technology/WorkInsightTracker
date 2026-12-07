@@ -7183,6 +7183,799 @@ class SyncOutboxCompanion extends UpdateCompanion<SyncOutboxData> {
   }
 }
 
+class $AttendanceOutboxTable extends AttendanceOutbox
+    with TableInfo<$AttendanceOutboxTable, AttendanceOutboxData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AttendanceOutboxTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _sectionIdMeta = const VerificationMeta(
+    'sectionId',
+  );
+  @override
+  late final GeneratedColumn<String> sectionId = GeneratedColumn<String>(
+    'section_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _startedAtMeta = const VerificationMeta(
+    'startedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> startedAt = GeneratedColumn<DateTime>(
+    'started_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastToMeta = const VerificationMeta('lastTo');
+  @override
+  late final GeneratedColumn<DateTime> lastTo = GeneratedColumn<DateTime>(
+    'last_to',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _idleMsMeta = const VerificationMeta('idleMs');
+  @override
+  late final GeneratedColumn<int> idleMs = GeneratedColumn<int>(
+    'idle_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pausedMsMeta = const VerificationMeta(
+    'pausedMs',
+  );
+  @override
+  late final GeneratedColumn<int> pausedMs = GeneratedColumn<int>(
+    'paused_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _projectIdMeta = const VerificationMeta(
+    'projectId',
+  );
+  @override
+  late final GeneratedColumn<String> projectId = GeneratedColumn<String>(
+    'project_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _noteMeta = const VerificationMeta('note');
+  @override
+  late final GeneratedColumn<String> note = GeneratedColumn<String>(
+    'note',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _closedMeta = const VerificationMeta('closed');
+  @override
+  late final GeneratedColumn<bool> closed = GeneratedColumn<bool>(
+    'closed',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("closed" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _syncedToMeta = const VerificationMeta(
+    'syncedTo',
+  );
+  @override
+  late final GeneratedColumn<DateTime> syncedTo = GeneratedColumn<DateTime>(
+    'synced_to',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _attemptsMeta = const VerificationMeta(
+    'attempts',
+  );
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+    'attempts',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastErrorMeta = const VerificationMeta(
+    'lastError',
+  );
+  @override
+  late final GeneratedColumn<String> lastError = GeneratedColumn<String>(
+    'last_error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    sectionId,
+    userId,
+    startedAt,
+    lastTo,
+    idleMs,
+    pausedMs,
+    projectId,
+    note,
+    closed,
+    syncedTo,
+    status,
+    attempts,
+    lastError,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'attendance_outbox';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AttendanceOutboxData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('section_id')) {
+      context.handle(
+        _sectionIdMeta,
+        sectionId.isAcceptableOrUnknown(data['section_id']!, _sectionIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sectionIdMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('started_at')) {
+      context.handle(
+        _startedAtMeta,
+        startedAt.isAcceptableOrUnknown(data['started_at']!, _startedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_startedAtMeta);
+    }
+    if (data.containsKey('last_to')) {
+      context.handle(
+        _lastToMeta,
+        lastTo.isAcceptableOrUnknown(data['last_to']!, _lastToMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_lastToMeta);
+    }
+    if (data.containsKey('idle_ms')) {
+      context.handle(
+        _idleMsMeta,
+        idleMs.isAcceptableOrUnknown(data['idle_ms']!, _idleMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_idleMsMeta);
+    }
+    if (data.containsKey('paused_ms')) {
+      context.handle(
+        _pausedMsMeta,
+        pausedMs.isAcceptableOrUnknown(data['paused_ms']!, _pausedMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pausedMsMeta);
+    }
+    if (data.containsKey('project_id')) {
+      context.handle(
+        _projectIdMeta,
+        projectId.isAcceptableOrUnknown(data['project_id']!, _projectIdMeta),
+      );
+    }
+    if (data.containsKey('note')) {
+      context.handle(
+        _noteMeta,
+        note.isAcceptableOrUnknown(data['note']!, _noteMeta),
+      );
+    }
+    if (data.containsKey('closed')) {
+      context.handle(
+        _closedMeta,
+        closed.isAcceptableOrUnknown(data['closed']!, _closedMeta),
+      );
+    }
+    if (data.containsKey('synced_to')) {
+      context.handle(
+        _syncedToMeta,
+        syncedTo.isAcceptableOrUnknown(data['synced_to']!, _syncedToMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(
+        _attemptsMeta,
+        attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta),
+      );
+    }
+    if (data.containsKey('last_error')) {
+      context.handle(
+        _lastErrorMeta,
+        lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {sectionId};
+  @override
+  AttendanceOutboxData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AttendanceOutboxData(
+      sectionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}section_id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      startedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}started_at'],
+      )!,
+      lastTo: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_to'],
+      )!,
+      idleMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}idle_ms'],
+      )!,
+      pausedMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}paused_ms'],
+      )!,
+      projectId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}project_id'],
+      ),
+      note: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note'],
+      ),
+      closed: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}closed'],
+      )!,
+      syncedTo: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}synced_to'],
+      ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      attempts: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}attempts'],
+      )!,
+      lastError: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_error'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $AttendanceOutboxTable createAlias(String alias) {
+    return $AttendanceOutboxTable(attachedDatabase, alias);
+  }
+}
+
+class AttendanceOutboxData extends DataClass
+    implements Insertable<AttendanceOutboxData> {
+  final String sectionId;
+  final String userId;
+  final DateTime startedAt;
+  final DateTime lastTo;
+  final int idleMs;
+  final int pausedMs;
+  final String? projectId;
+  final String? note;
+  final bool closed;
+  final DateTime? syncedTo;
+  final String status;
+  final int attempts;
+  final String? lastError;
+  final DateTime updatedAt;
+  const AttendanceOutboxData({
+    required this.sectionId,
+    required this.userId,
+    required this.startedAt,
+    required this.lastTo,
+    required this.idleMs,
+    required this.pausedMs,
+    this.projectId,
+    this.note,
+    required this.closed,
+    this.syncedTo,
+    required this.status,
+    required this.attempts,
+    this.lastError,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['section_id'] = Variable<String>(sectionId);
+    map['user_id'] = Variable<String>(userId);
+    map['started_at'] = Variable<DateTime>(startedAt);
+    map['last_to'] = Variable<DateTime>(lastTo);
+    map['idle_ms'] = Variable<int>(idleMs);
+    map['paused_ms'] = Variable<int>(pausedMs);
+    if (!nullToAbsent || projectId != null) {
+      map['project_id'] = Variable<String>(projectId);
+    }
+    if (!nullToAbsent || note != null) {
+      map['note'] = Variable<String>(note);
+    }
+    map['closed'] = Variable<bool>(closed);
+    if (!nullToAbsent || syncedTo != null) {
+      map['synced_to'] = Variable<DateTime>(syncedTo);
+    }
+    map['status'] = Variable<String>(status);
+    map['attempts'] = Variable<int>(attempts);
+    if (!nullToAbsent || lastError != null) {
+      map['last_error'] = Variable<String>(lastError);
+    }
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  AttendanceOutboxCompanion toCompanion(bool nullToAbsent) {
+    return AttendanceOutboxCompanion(
+      sectionId: Value(sectionId),
+      userId: Value(userId),
+      startedAt: Value(startedAt),
+      lastTo: Value(lastTo),
+      idleMs: Value(idleMs),
+      pausedMs: Value(pausedMs),
+      projectId: projectId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(projectId),
+      note: note == null && nullToAbsent ? const Value.absent() : Value(note),
+      closed: Value(closed),
+      syncedTo: syncedTo == null && nullToAbsent
+          ? const Value.absent()
+          : Value(syncedTo),
+      status: Value(status),
+      attempts: Value(attempts),
+      lastError: lastError == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastError),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory AttendanceOutboxData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AttendanceOutboxData(
+      sectionId: serializer.fromJson<String>(json['sectionId']),
+      userId: serializer.fromJson<String>(json['userId']),
+      startedAt: serializer.fromJson<DateTime>(json['startedAt']),
+      lastTo: serializer.fromJson<DateTime>(json['lastTo']),
+      idleMs: serializer.fromJson<int>(json['idleMs']),
+      pausedMs: serializer.fromJson<int>(json['pausedMs']),
+      projectId: serializer.fromJson<String?>(json['projectId']),
+      note: serializer.fromJson<String?>(json['note']),
+      closed: serializer.fromJson<bool>(json['closed']),
+      syncedTo: serializer.fromJson<DateTime?>(json['syncedTo']),
+      status: serializer.fromJson<String>(json['status']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      lastError: serializer.fromJson<String?>(json['lastError']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'sectionId': serializer.toJson<String>(sectionId),
+      'userId': serializer.toJson<String>(userId),
+      'startedAt': serializer.toJson<DateTime>(startedAt),
+      'lastTo': serializer.toJson<DateTime>(lastTo),
+      'idleMs': serializer.toJson<int>(idleMs),
+      'pausedMs': serializer.toJson<int>(pausedMs),
+      'projectId': serializer.toJson<String?>(projectId),
+      'note': serializer.toJson<String?>(note),
+      'closed': serializer.toJson<bool>(closed),
+      'syncedTo': serializer.toJson<DateTime?>(syncedTo),
+      'status': serializer.toJson<String>(status),
+      'attempts': serializer.toJson<int>(attempts),
+      'lastError': serializer.toJson<String?>(lastError),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  AttendanceOutboxData copyWith({
+    String? sectionId,
+    String? userId,
+    DateTime? startedAt,
+    DateTime? lastTo,
+    int? idleMs,
+    int? pausedMs,
+    Value<String?> projectId = const Value.absent(),
+    Value<String?> note = const Value.absent(),
+    bool? closed,
+    Value<DateTime?> syncedTo = const Value.absent(),
+    String? status,
+    int? attempts,
+    Value<String?> lastError = const Value.absent(),
+    DateTime? updatedAt,
+  }) => AttendanceOutboxData(
+    sectionId: sectionId ?? this.sectionId,
+    userId: userId ?? this.userId,
+    startedAt: startedAt ?? this.startedAt,
+    lastTo: lastTo ?? this.lastTo,
+    idleMs: idleMs ?? this.idleMs,
+    pausedMs: pausedMs ?? this.pausedMs,
+    projectId: projectId.present ? projectId.value : this.projectId,
+    note: note.present ? note.value : this.note,
+    closed: closed ?? this.closed,
+    syncedTo: syncedTo.present ? syncedTo.value : this.syncedTo,
+    status: status ?? this.status,
+    attempts: attempts ?? this.attempts,
+    lastError: lastError.present ? lastError.value : this.lastError,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  AttendanceOutboxData copyWithCompanion(AttendanceOutboxCompanion data) {
+    return AttendanceOutboxData(
+      sectionId: data.sectionId.present ? data.sectionId.value : this.sectionId,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      startedAt: data.startedAt.present ? data.startedAt.value : this.startedAt,
+      lastTo: data.lastTo.present ? data.lastTo.value : this.lastTo,
+      idleMs: data.idleMs.present ? data.idleMs.value : this.idleMs,
+      pausedMs: data.pausedMs.present ? data.pausedMs.value : this.pausedMs,
+      projectId: data.projectId.present ? data.projectId.value : this.projectId,
+      note: data.note.present ? data.note.value : this.note,
+      closed: data.closed.present ? data.closed.value : this.closed,
+      syncedTo: data.syncedTo.present ? data.syncedTo.value : this.syncedTo,
+      status: data.status.present ? data.status.value : this.status,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      lastError: data.lastError.present ? data.lastError.value : this.lastError,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AttendanceOutboxData(')
+          ..write('sectionId: $sectionId, ')
+          ..write('userId: $userId, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('lastTo: $lastTo, ')
+          ..write('idleMs: $idleMs, ')
+          ..write('pausedMs: $pausedMs, ')
+          ..write('projectId: $projectId, ')
+          ..write('note: $note, ')
+          ..write('closed: $closed, ')
+          ..write('syncedTo: $syncedTo, ')
+          ..write('status: $status, ')
+          ..write('attempts: $attempts, ')
+          ..write('lastError: $lastError, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    sectionId,
+    userId,
+    startedAt,
+    lastTo,
+    idleMs,
+    pausedMs,
+    projectId,
+    note,
+    closed,
+    syncedTo,
+    status,
+    attempts,
+    lastError,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AttendanceOutboxData &&
+          other.sectionId == this.sectionId &&
+          other.userId == this.userId &&
+          other.startedAt == this.startedAt &&
+          other.lastTo == this.lastTo &&
+          other.idleMs == this.idleMs &&
+          other.pausedMs == this.pausedMs &&
+          other.projectId == this.projectId &&
+          other.note == this.note &&
+          other.closed == this.closed &&
+          other.syncedTo == this.syncedTo &&
+          other.status == this.status &&
+          other.attempts == this.attempts &&
+          other.lastError == this.lastError &&
+          other.updatedAt == this.updatedAt);
+}
+
+class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
+  final Value<String> sectionId;
+  final Value<String> userId;
+  final Value<DateTime> startedAt;
+  final Value<DateTime> lastTo;
+  final Value<int> idleMs;
+  final Value<int> pausedMs;
+  final Value<String?> projectId;
+  final Value<String?> note;
+  final Value<bool> closed;
+  final Value<DateTime?> syncedTo;
+  final Value<String> status;
+  final Value<int> attempts;
+  final Value<String?> lastError;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const AttendanceOutboxCompanion({
+    this.sectionId = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.startedAt = const Value.absent(),
+    this.lastTo = const Value.absent(),
+    this.idleMs = const Value.absent(),
+    this.pausedMs = const Value.absent(),
+    this.projectId = const Value.absent(),
+    this.note = const Value.absent(),
+    this.closed = const Value.absent(),
+    this.syncedTo = const Value.absent(),
+    this.status = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AttendanceOutboxCompanion.insert({
+    required String sectionId,
+    required String userId,
+    required DateTime startedAt,
+    required DateTime lastTo,
+    required int idleMs,
+    required int pausedMs,
+    this.projectId = const Value.absent(),
+    this.note = const Value.absent(),
+    this.closed = const Value.absent(),
+    this.syncedTo = const Value.absent(),
+    this.status = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.lastError = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : sectionId = Value(sectionId),
+       userId = Value(userId),
+       startedAt = Value(startedAt),
+       lastTo = Value(lastTo),
+       idleMs = Value(idleMs),
+       pausedMs = Value(pausedMs),
+       updatedAt = Value(updatedAt);
+  static Insertable<AttendanceOutboxData> custom({
+    Expression<String>? sectionId,
+    Expression<String>? userId,
+    Expression<DateTime>? startedAt,
+    Expression<DateTime>? lastTo,
+    Expression<int>? idleMs,
+    Expression<int>? pausedMs,
+    Expression<String>? projectId,
+    Expression<String>? note,
+    Expression<bool>? closed,
+    Expression<DateTime>? syncedTo,
+    Expression<String>? status,
+    Expression<int>? attempts,
+    Expression<String>? lastError,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (sectionId != null) 'section_id': sectionId,
+      if (userId != null) 'user_id': userId,
+      if (startedAt != null) 'started_at': startedAt,
+      if (lastTo != null) 'last_to': lastTo,
+      if (idleMs != null) 'idle_ms': idleMs,
+      if (pausedMs != null) 'paused_ms': pausedMs,
+      if (projectId != null) 'project_id': projectId,
+      if (note != null) 'note': note,
+      if (closed != null) 'closed': closed,
+      if (syncedTo != null) 'synced_to': syncedTo,
+      if (status != null) 'status': status,
+      if (attempts != null) 'attempts': attempts,
+      if (lastError != null) 'last_error': lastError,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AttendanceOutboxCompanion copyWith({
+    Value<String>? sectionId,
+    Value<String>? userId,
+    Value<DateTime>? startedAt,
+    Value<DateTime>? lastTo,
+    Value<int>? idleMs,
+    Value<int>? pausedMs,
+    Value<String?>? projectId,
+    Value<String?>? note,
+    Value<bool>? closed,
+    Value<DateTime?>? syncedTo,
+    Value<String>? status,
+    Value<int>? attempts,
+    Value<String?>? lastError,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return AttendanceOutboxCompanion(
+      sectionId: sectionId ?? this.sectionId,
+      userId: userId ?? this.userId,
+      startedAt: startedAt ?? this.startedAt,
+      lastTo: lastTo ?? this.lastTo,
+      idleMs: idleMs ?? this.idleMs,
+      pausedMs: pausedMs ?? this.pausedMs,
+      projectId: projectId ?? this.projectId,
+      note: note ?? this.note,
+      closed: closed ?? this.closed,
+      syncedTo: syncedTo ?? this.syncedTo,
+      status: status ?? this.status,
+      attempts: attempts ?? this.attempts,
+      lastError: lastError ?? this.lastError,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (sectionId.present) {
+      map['section_id'] = Variable<String>(sectionId.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (startedAt.present) {
+      map['started_at'] = Variable<DateTime>(startedAt.value);
+    }
+    if (lastTo.present) {
+      map['last_to'] = Variable<DateTime>(lastTo.value);
+    }
+    if (idleMs.present) {
+      map['idle_ms'] = Variable<int>(idleMs.value);
+    }
+    if (pausedMs.present) {
+      map['paused_ms'] = Variable<int>(pausedMs.value);
+    }
+    if (projectId.present) {
+      map['project_id'] = Variable<String>(projectId.value);
+    }
+    if (note.present) {
+      map['note'] = Variable<String>(note.value);
+    }
+    if (closed.present) {
+      map['closed'] = Variable<bool>(closed.value);
+    }
+    if (syncedTo.present) {
+      map['synced_to'] = Variable<DateTime>(syncedTo.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (lastError.present) {
+      map['last_error'] = Variable<String>(lastError.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AttendanceOutboxCompanion(')
+          ..write('sectionId: $sectionId, ')
+          ..write('userId: $userId, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('lastTo: $lastTo, ')
+          ..write('idleMs: $idleMs, ')
+          ..write('pausedMs: $pausedMs, ')
+          ..write('projectId: $projectId, ')
+          ..write('note: $note, ')
+          ..write('closed: $closed, ')
+          ..write('syncedTo: $syncedTo, ')
+          ..write('status: $status, ')
+          ..write('attempts: $attempts, ')
+          ..write('lastError: $lastError, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $AuditEventsTable extends AuditEvents
     with TableInfo<$AuditEventsTable, AuditEvent> {
   @override
@@ -7502,6 +8295,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     this,
   );
   late final $SyncOutboxTable syncOutbox = $SyncOutboxTable(this);
+  late final $AttendanceOutboxTable attendanceOutbox = $AttendanceOutboxTable(
+    this,
+  );
   late final $AuditEventsTable auditEvents = $AuditEventsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
@@ -7523,6 +8319,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     appSettings,
     permissionStates,
     syncOutbox,
+    attendanceOutbox,
     auditEvents,
   ];
 }
@@ -11212,6 +12009,387 @@ typedef $$SyncOutboxTableProcessedTableManager =
       SyncOutboxData,
       PrefetchHooks Function()
     >;
+typedef $$AttendanceOutboxTableCreateCompanionBuilder =
+    AttendanceOutboxCompanion Function({
+      required String sectionId,
+      required String userId,
+      required DateTime startedAt,
+      required DateTime lastTo,
+      required int idleMs,
+      required int pausedMs,
+      Value<String?> projectId,
+      Value<String?> note,
+      Value<bool> closed,
+      Value<DateTime?> syncedTo,
+      Value<String> status,
+      Value<int> attempts,
+      Value<String?> lastError,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$AttendanceOutboxTableUpdateCompanionBuilder =
+    AttendanceOutboxCompanion Function({
+      Value<String> sectionId,
+      Value<String> userId,
+      Value<DateTime> startedAt,
+      Value<DateTime> lastTo,
+      Value<int> idleMs,
+      Value<int> pausedMs,
+      Value<String?> projectId,
+      Value<String?> note,
+      Value<bool> closed,
+      Value<DateTime?> syncedTo,
+      Value<String> status,
+      Value<int> attempts,
+      Value<String?> lastError,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$AttendanceOutboxTableFilterComposer
+    extends Composer<_$AppDatabase, $AttendanceOutboxTable> {
+  $$AttendanceOutboxTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get sectionId => $composableBuilder(
+    column: $table.sectionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get startedAt => $composableBuilder(
+    column: $table.startedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get lastTo => $composableBuilder(
+    column: $table.lastTo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get idleMs => $composableBuilder(
+    column: $table.idleMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pausedMs => $composableBuilder(
+    column: $table.pausedMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get projectId => $composableBuilder(
+    column: $table.projectId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get closed => $composableBuilder(
+    column: $table.closed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get syncedTo => $composableBuilder(
+    column: $table.syncedTo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AttendanceOutboxTableOrderingComposer
+    extends Composer<_$AppDatabase, $AttendanceOutboxTable> {
+  $$AttendanceOutboxTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get sectionId => $composableBuilder(
+    column: $table.sectionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get startedAt => $composableBuilder(
+    column: $table.startedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get lastTo => $composableBuilder(
+    column: $table.lastTo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get idleMs => $composableBuilder(
+    column: $table.idleMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pausedMs => $composableBuilder(
+    column: $table.pausedMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get projectId => $composableBuilder(
+    column: $table.projectId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get closed => $composableBuilder(
+    column: $table.closed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get syncedTo => $composableBuilder(
+    column: $table.syncedTo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AttendanceOutboxTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AttendanceOutboxTable> {
+  $$AttendanceOutboxTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get sectionId =>
+      $composableBuilder(column: $table.sectionId, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get startedAt =>
+      $composableBuilder(column: $table.startedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastTo =>
+      $composableBuilder(column: $table.lastTo, builder: (column) => column);
+
+  GeneratedColumn<int> get idleMs =>
+      $composableBuilder(column: $table.idleMs, builder: (column) => column);
+
+  GeneratedColumn<int> get pausedMs =>
+      $composableBuilder(column: $table.pausedMs, builder: (column) => column);
+
+  GeneratedColumn<String> get projectId =>
+      $composableBuilder(column: $table.projectId, builder: (column) => column);
+
+  GeneratedColumn<String> get note =>
+      $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<bool> get closed =>
+      $composableBuilder(column: $table.closed, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get syncedTo =>
+      $composableBuilder(column: $table.syncedTo, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<String> get lastError =>
+      $composableBuilder(column: $table.lastError, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$AttendanceOutboxTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AttendanceOutboxTable,
+          AttendanceOutboxData,
+          $$AttendanceOutboxTableFilterComposer,
+          $$AttendanceOutboxTableOrderingComposer,
+          $$AttendanceOutboxTableAnnotationComposer,
+          $$AttendanceOutboxTableCreateCompanionBuilder,
+          $$AttendanceOutboxTableUpdateCompanionBuilder,
+          (
+            AttendanceOutboxData,
+            BaseReferences<
+              _$AppDatabase,
+              $AttendanceOutboxTable,
+              AttendanceOutboxData
+            >,
+          ),
+          AttendanceOutboxData,
+          PrefetchHooks Function()
+        > {
+  $$AttendanceOutboxTableTableManager(
+    _$AppDatabase db,
+    $AttendanceOutboxTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AttendanceOutboxTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AttendanceOutboxTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AttendanceOutboxTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> sectionId = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<DateTime> startedAt = const Value.absent(),
+                Value<DateTime> lastTo = const Value.absent(),
+                Value<int> idleMs = const Value.absent(),
+                Value<int> pausedMs = const Value.absent(),
+                Value<String?> projectId = const Value.absent(),
+                Value<String?> note = const Value.absent(),
+                Value<bool> closed = const Value.absent(),
+                Value<DateTime?> syncedTo = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AttendanceOutboxCompanion(
+                sectionId: sectionId,
+                userId: userId,
+                startedAt: startedAt,
+                lastTo: lastTo,
+                idleMs: idleMs,
+                pausedMs: pausedMs,
+                projectId: projectId,
+                note: note,
+                closed: closed,
+                syncedTo: syncedTo,
+                status: status,
+                attempts: attempts,
+                lastError: lastError,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String sectionId,
+                required String userId,
+                required DateTime startedAt,
+                required DateTime lastTo,
+                required int idleMs,
+                required int pausedMs,
+                Value<String?> projectId = const Value.absent(),
+                Value<String?> note = const Value.absent(),
+                Value<bool> closed = const Value.absent(),
+                Value<DateTime?> syncedTo = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => AttendanceOutboxCompanion.insert(
+                sectionId: sectionId,
+                userId: userId,
+                startedAt: startedAt,
+                lastTo: lastTo,
+                idleMs: idleMs,
+                pausedMs: pausedMs,
+                projectId: projectId,
+                note: note,
+                closed: closed,
+                syncedTo: syncedTo,
+                status: status,
+                attempts: attempts,
+                lastError: lastError,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AttendanceOutboxTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AttendanceOutboxTable,
+      AttendanceOutboxData,
+      $$AttendanceOutboxTableFilterComposer,
+      $$AttendanceOutboxTableOrderingComposer,
+      $$AttendanceOutboxTableAnnotationComposer,
+      $$AttendanceOutboxTableCreateCompanionBuilder,
+      $$AttendanceOutboxTableUpdateCompanionBuilder,
+      (
+        AttendanceOutboxData,
+        BaseReferences<
+          _$AppDatabase,
+          $AttendanceOutboxTable,
+          AttendanceOutboxData
+        >,
+      ),
+      AttendanceOutboxData,
+      PrefetchHooks Function()
+    >;
 typedef $$AuditEventsTableCreateCompanionBuilder =
     AuditEventsCompanion Function({
       Value<int> id,
@@ -11421,6 +12599,8 @@ class $AppDatabaseManager {
       $$PermissionStatesTableTableManager(_db, _db.permissionStates);
   $$SyncOutboxTableTableManager get syncOutbox =>
       $$SyncOutboxTableTableManager(_db, _db.syncOutbox);
+  $$AttendanceOutboxTableTableManager get attendanceOutbox =>
+      $$AttendanceOutboxTableTableManager(_db, _db.attendanceOutbox);
   $$AuditEventsTableTableManager get auditEvents =>
       $$AuditEventsTableTableManager(_db, _db.auditEvents);
 }

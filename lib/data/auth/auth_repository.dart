@@ -55,7 +55,7 @@ class AuthRepository {
     }
     return _signInLocal(
       email: _devEmail,
-      displayName: 'Witrack Developer',
+      displayName: 'WorkInsight Tracker Developer',
       role: AuthRole.user,
     );
   }

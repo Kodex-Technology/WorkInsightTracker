@@ -14,6 +14,7 @@ import 'package:witrack/data/database/app_database.dart';
 import 'package:witrack/data/providers.dart';
 import 'package:witrack/data/screenshots/screenshot_store.dart';
 import 'package:witrack/data/settings/settings_repository.dart';
+import 'package:witrack/data/tracking/attendance_outbox_repository.dart';
 import 'package:witrack/data/tracking/tracker_api_controller.dart';
 import 'package:witrack/features/auth/auth_controller.dart';
 import 'package:witrack/features/screenshots/screenshots_screen.dart';
@@ -133,6 +134,23 @@ Screenshot _row({String status = 'failed', String? url}) => Screenshot(
   metadataJson: jsonEncode({'userId': _user.id, 's3Url': ?url}),
 );
 
+Future<void> _markAttendanceSynced(AppDatabase db, String sectionId) async {
+  final repository = AttendanceOutboxRepository(db);
+  final startedAt = DateTime.utc(2026, 12, 1, 23);
+  await repository.saveSection(
+    sectionId: sectionId,
+    userId: _user.id,
+    startedAt: startedAt,
+    lastTo: startedAt,
+    idleMs: 0,
+    pausedMs: 0,
+    projectId: null,
+    note: null,
+    closed: true,
+  );
+  await repository.markSynced(sectionId, startedAt);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -146,6 +164,102 @@ void main() {
     );
   });
 
+  for (final scenario in ['legacy', 'rejected', 'disabled', 'offline']) {
+    testWidgets('attendance gate permits screenshot for $scenario', (
+      tester,
+    ) async {
+      await AppEnv.initialize(
+        overrides: {
+          'APP_ENV': 'development',
+          'API_BASE_URL': 'https://php.example.test/api/',
+          'S3_SIGNING_API_BASE_URL': 'https://uploader.example.test/api/',
+          'ENABLE_ATTENDANCE_INTEGRATION': scenario == 'disabled'
+              ? 'false'
+              : 'true',
+        },
+        loadFiles: false,
+      );
+      final db = AppDatabase(NativeDatabase.memory());
+      final repository = AttendanceOutboxRepository(db);
+      final capturedAt = DateTime.now().toUtc();
+      if (scenario != 'legacy') {
+        await repository.saveSection(
+          sectionId: 'session',
+          userId: _user.id,
+          startedAt: capturedAt,
+          lastTo: capturedAt,
+          idleMs: 0,
+          pausedMs: 0,
+          projectId: null,
+          note: null,
+          closed: false,
+        );
+        if (scenario == 'rejected') {
+          await repository.markRejected('session', 'http_422');
+        }
+      }
+      final store = _Store(db, _row().copyWith(takenAt: capturedAt));
+      var offline = scenario == 'offline';
+      final requests = <http.Request>[];
+      final api = TrackerApiController(
+        client: MockClient((request) async {
+          requests.add(request);
+          if (request.url.path.endsWith('/tracker/attendance')) {
+            return http.Response('{}', offline ? 503 : 200);
+          }
+          if (request.url.path.endsWith('/v1/screenshots/url')) {
+            return http.Response(jsonEncode({'url': _freshUrl}), 200);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          authControllerProvider.overrideWith(_Auth.new),
+          trackingEngineProvider.overrideWithValue(_Engine()),
+          settingsRepositoryProvider.overrideWithValue(_Settings(db)),
+          screenshotStoreProvider.overrideWithValue(store),
+          trackerApiControllerProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        api.close();
+        await db.close();
+      });
+      container.read(trackingControllerProvider);
+      (container.read(authControllerProvider.notifier) as _Auth).setUser(_user);
+      for (var i = 0; i < 30; i++) {
+        await tester.pump();
+      }
+      if (offline) {
+        expect(
+          requests.any(
+            (r) => r.url.path.endsWith('/tracker/screenshots/metadata'),
+          ),
+          isFalse,
+        );
+        expect(store.row.uploadStatus, 'pending');
+        offline = false;
+        await container
+            .read(attendanceOutboxWorkerProvider)
+            .syncPending(force: true);
+        await tester.pump(const Duration(seconds: 30));
+        for (var i = 0; i < 30; i++) {
+          await tester.pump();
+        }
+      }
+      expect(
+        requests.any(
+          (r) => r.url.path.endsWith('/tracker/screenshots/metadata'),
+        ),
+        isTrue,
+      );
+      expect(store.row.uploadStatus, 'uploaded');
+    });
+  }
+
   for (final sectionId in <String?>[null, 'persisted-section']) {
     testWidgets(
       'retry refreshes link without reupload; 422 waits until login section=$sectionId',
@@ -154,6 +268,7 @@ void main() {
         await runZoned(
           () async {
             final db = AppDatabase(NativeDatabase.memory());
+            await _markAttendanceSynced(db, sectionId ?? 'session');
             final store = _Store(
               db,
               _row().copyWith(sectionId: Value(sectionId)),
@@ -173,6 +288,7 @@ void main() {
             );
             final container = ProviderContainer(
               overrides: [
+                appDatabaseProvider.overrideWithValue(db),
                 authControllerProvider.overrideWith(_Auth.new),
                 trackingEngineProvider.overrideWithValue(_Engine()),
                 settingsRepositoryProvider.overrideWithValue(_Settings(db)),
@@ -259,6 +375,7 @@ void main() {
     tester,
   ) async {
     final db = AppDatabase(NativeDatabase.memory());
+    await _markAttendanceSynced(db, 'session');
     final store = _Store(db, _row());
     final requests = <http.Request>[];
     final api = TrackerApiController(
@@ -272,6 +389,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
+        appDatabaseProvider.overrideWithValue(db),
         authControllerProvider.overrideWith(_Auth.new),
         trackingEngineProvider.overrideWithValue(_Engine()),
         settingsRepositoryProvider.overrideWithValue(_Settings(db)),

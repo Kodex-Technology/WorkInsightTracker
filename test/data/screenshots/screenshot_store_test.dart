@@ -155,7 +155,7 @@ void main() {
     expect(await repo.repairCumulativeSessionDurations(), 0);
   });
 
-  test('v7 migration preserves legacy screenshots and v8 section IDs survive reopening', () async {
+  test('v7 migration preserves legacy screenshots and v9 section IDs survive reopening', () async {
     final directory = await Directory.systemTemp.createTemp('witrack_v7_');
     final file = File('${directory.path}/tracker.sqlite');
     var database = AppDatabase(NativeDatabase(file));
@@ -163,6 +163,7 @@ void main() {
       await database.close();
       await directory.delete(recursive: true);
     });
+
     final store = ScreenshotStore(database);
     final legacy = await store.persistCapture(
       sessionId: 'legacy-session',
@@ -186,7 +187,7 @@ void main() {
     final version = await database
         .customSelect('PRAGMA user_version')
         .getSingle();
-    expect(version.read<int>('user_version'), 8);
+    expect(version.read<int>('user_version'), 9);
     final row = await ScreenshotStore(database).persistCapture(
       sessionId: 'local-segment',
       sectionId: 'backend-section',
@@ -203,6 +204,41 @@ void main() {
     )..where((shot) => shot.id.equals(row.id))).getSingle();
     expect(reopened.sectionId, 'backend-section');
     expect(reopened.sessionId, 'local-segment');
+  });
+
+  test('v7 migration tolerates an already present section_id column', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'witrack_v7_existing_',
+    );
+    final file = File('${directory.path}/tracker.sqlite');
+    var db = AppDatabase(NativeDatabase(file));
+    addTearDown(() async {
+      await db.close();
+      await directory.delete(recursive: true);
+    });
+    final row = await ScreenshotStore(db).persistCapture(
+      sessionId: 'session',
+      sectionId: 'existing-section',
+      displayIndex: 0,
+      width: 1,
+      height: 1,
+      pngBytes: Uint8List(1),
+      persistImage: false,
+    );
+    await db.customStatement('DROP TABLE attendance_outbox');
+    await db.customStatement('PRAGMA user_version = 7');
+    await db.close();
+    db = AppDatabase(NativeDatabase(file));
+    final migrated = await db.select(db.screenshots).getSingle();
+    expect(migrated.id, row.id);
+    expect(migrated.sectionId, 'existing-section');
+    expect(await db.select(db.attendanceOutbox).get(), isEmpty);
+    expect(
+      (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+        'user_version',
+      ),
+      9,
+    );
   });
 
   test(

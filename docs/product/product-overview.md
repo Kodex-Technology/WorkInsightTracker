@@ -1,6 +1,6 @@
 # Product overview
 
-**Witrack** is a premium, offline-first desktop time and activity tracking application for Windows and macOS.
+**WorkInsight Tracker** is a premium, offline-first desktop time and activity tracking application for Windows and macOS.
 
 ## Positioning
 
@@ -30,9 +30,9 @@ Inspired by products such as scrin.io and Apploye for workflow patterns — not 
 
 | Field | Value |
 |---|---|
-| Product name | Witrack |
+| Product name | WorkInsight Tracker |
 | Executable | `witrack.exe` |
-| macOS bundle | `Witrack.app` |
+| macOS bundle | `WorkInsight Tracker.app` |
 | Bundle ID | `com.witrack.desktop` |
 | Tagline | Work smarter. Track clearly. |
 

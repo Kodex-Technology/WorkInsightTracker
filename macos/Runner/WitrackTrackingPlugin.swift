@@ -51,7 +51,7 @@ final class WitrackTrackingPlugin: NSObject {
       result(engine.requestPermissions(prompt: prompt))
     case "showDesktopNotice":
       let args = call.arguments as? [String: Any] ?? [:]
-      let title = args["title"] as? String ?? "Witrack"
+      let title = args["title"] as? String ?? "WorkInsight Tracker"
       let body = args["body"] as? String ?? ""
       let kind = args["kind"] as? String ?? "info"
       let durationMs = args["durationMs"] as? Int ?? 7000
