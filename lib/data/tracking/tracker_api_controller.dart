@@ -33,7 +33,7 @@ class TrackerApiController {
     return {'Authorization': 'Bearer $token'};
   }
 
-  Future<void> syncAttendance({
+  Future<http.Response> syncAttendance({
     required AuthUser user,
     required String sessionId,
     required DateTime startedAt,
@@ -44,18 +44,10 @@ class TrackerApiController {
     String? note,
   }) async {
     if (!AppEnv.enableAttendanceIntegration) {
-      developer.log(
-        'Attendance integration is disabled; skipping remote attendance sync.',
-        name: 'witrack.attendance',
-      );
-      return;
+      throw StateError('Attendance integration is disabled.');
     }
     if (user.token?.isNotEmpty != true) {
-      // ignore: avoid_print
-      print(
-        '[witrack.attendance] skipped: signed-in user has no API token (local development accounts cannot update server attendance).',
-      );
-      return;
+      throw StateError('A sign-in token is required for attendance sync.');
     }
 
     final userData = _userData(user);
@@ -77,33 +69,10 @@ class TrackerApiController {
       'projectId': projectId,
     };
     final uri = AppEnv.apiUri('tracker/attendance');
-    // ignore: avoid_print
-    print(
-      '[witrack.attendance] POST $uri (${endedAt.isAtSameMomentAs(startedAt) ? 'check-in' : 'attendance update/check-out'})',
-    );
-    final response = await _client.post(
+    return _client.post(
       uri,
       headers: {..._headers(user), 'Content-Type': 'application/json'},
       body: jsonEncode(payload),
-    );
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      // ignore: avoid_print
-      print(
-        '[witrack.attendance] rejected HTTP ${response.statusCode}: ${response.body}',
-      );
-      throw Exception(
-        'Attendance sync failed (${response.statusCode}): ${response.body}',
-      );
-    }
-    final startLocal = _karachiIso(from);
-    final endLocal = _karachiIso(to);
-    // ignore: avoid_print
-    print(
-      '[witrack.attendance] sent ${jsonEncode({...payload, 'fromLocal': startLocal, 'toLocal': endLocal, 'timezone': 'Asia/Karachi'})}',
-    );
-    // ignore: avoid_print
-    print(
-      '[witrack.attendance] response HTTP ${response.statusCode}: ${response.body}',
     );
   }
 
@@ -245,14 +214,6 @@ class TrackerApiController {
         'Screenshot URL refresh save failed (${response.statusCode}).',
       );
     }
-  }
-
-  String _karachiIso(int epochSeconds) {
-    final shifted = DateTime.fromMillisecondsSinceEpoch(
-      epochSeconds * 1000,
-      isUtc: true,
-    ).add(const Duration(hours: 5));
-    return shifted.toIso8601String().replaceFirst(RegExp(r'Z$'), '+05:00');
   }
 
   Map<String, dynamic> _userData(AuthUser user) {

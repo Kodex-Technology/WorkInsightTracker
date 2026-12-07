@@ -11,7 +11,7 @@ Any new default must be added here **before** implementation.
 | Idle behavior | Mark session **Idle**; do **not** auto-pause or auto-stop |
 | Screenshot interval (default) | **10 minutes** |
 | Screenshot interval options | **1, 5, 10, 15** minutes (admin/settings; min **1**) |
-| Screenshot schedule | Fixed interval (extensible later for randomized) |
+| Screenshot schedule | Randomized from 50% to 100% of the configured interval |
 | Tracking section rollover | Close the current local session segment and open a new segment at every configured tracking interval, whether screenshots are enabled or not |
 | Capture while | Authorized **Tracking** with an open backend section only |
 | No capture while | **Idle**, **Paused**, or **Stopped** |
@@ -41,9 +41,10 @@ User-configurable exclusion list (process name / app id). While excluded app is 
 
 ## Time accounting
 
-- A backend section is one continuous active stretch, with a UUID v4 independent of local interval segments. Start, resume, and idle return open a section; pause, idle, stop, logout, and exit close it. Pause/idle gaps have no attendance row or captures.
+- A backend section is one continuous active stretch, with a UUID v4 independent of local interval segments. Start, resume, and idle return open a section; pause, idle, stop, logout, and exit close it. Pause/idle gaps have no captures and no attendance row of their own: a gap belongs to the section it follows (see below).
 - Attendance check-in and interval updates reuse the section ID. Final closure is at least one epoch second after check-in. Idle ends at event time minus reported last-input age, clamped to section start and the latest interval update; missing age falls back to event time with `endSource=eventTime` logging.
-- Screenshot rows persist a nullable backend section ID for restart-safe uploads; legacy rows fall back to their local session ID. Section attendance counters are deltas, never whole-run totals. Attendance runs off the UI/capture path; final writes get up to three attempts with short backoff and an explicit failure log.
+- **Gap rule**: the idle and/or paused stretch after a section (until return from idle or resume) extends that same section. The gap starts at the section end (idle: backdated last input; pause: pause time). When it ends — return, resume, stop, logout, or exit — the section's `to` becomes the gap end and `idleMs`/`pausedMs` carry the gap split by wall-clock type (idle until the pause time, paused afterwards) plus any idle/paused the session clock counted inside the section. The next section opens at the same instant. While the gap is ongoing the outbox row is heartbeated about once a minute (`to` = now, running totals), so a crash closes it at the last heartbeat. Backend math: day total = sum(to − from) − (idleMs + pausedMs). Local session totals and Today are unchanged.
+- Screenshot rows persist a nullable backend section ID for restart-safe uploads; legacy rows fall back to their local session ID. Section attendance counters are deltas, never whole-run totals. Attendance uses a durable outbox and retries transient failures in the background. Screenshot upload waits for an unsynced section only while attendance can be synced; missing or rejected rows and unavailable integration or authentication do not block it. Captures at least ten minutes old bypass the gate with a log.
 - **activeMs**: time in Tracking with system awake/unlocked
 - **idleMs**: time in Idle state
 - **pausedMs**: time in Paused

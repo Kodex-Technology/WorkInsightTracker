@@ -10,6 +10,7 @@ import 'package:witrack/core/theme/theme_mode_provider.dart';
 import 'package:witrack/core/theme/witrack_theme.dart';
 import 'package:witrack/core/ui/sidebar_state.dart';
 import 'package:witrack/core/widgets/brand_lockup.dart';
+import 'package:witrack/data/app_update/app_update_service.dart';
 import 'package:witrack/domain/tracking/tracking_state.dart';
 import 'package:witrack/features/auth/auth_controller.dart';
 import 'package:witrack/features/tracking/tracking_controller.dart';
@@ -49,6 +50,7 @@ class AppShell extends ConsumerWidget {
       trackingControllerProvider.select((s) => s.status),
     );
     final auth = ref.watch(authControllerProvider);
+    final appVersion = ref.watch(installedAppVersionProvider);
     final themeMode = ref.watch(themeModeProvider);
     final width = collapsed ? 72.0 : 224.0;
     final flags = ref.watch(featureTogglesProvider);
@@ -179,6 +181,10 @@ class AppShell extends ConsumerWidget {
                                     ),
                             ),
                             const SizedBox(height: 4),
+                            Text(
+                              'v$appVersion',
+                              style: theme.textTheme.labelSmall,
+                            ),
                             IconButton(
                               tooltip: 'Expand sidebar',
                               onPressed: () => ref
@@ -257,6 +263,12 @@ class AppShell extends ConsumerWidget {
                                           ),
                                       overflow: TextOverflow.ellipsis,
                                     ),
+                                  Text(
+                                    'v$appVersion',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),

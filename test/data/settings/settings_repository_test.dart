@@ -312,7 +312,9 @@ void main() {
         );
         enabled = true;
         final controller = container.read(trackingControllerProvider.notifier);
+        final beforeStart = DateTime.now();
         await _act(tester, controller.start);
+        final afterStart = DateTime.now();
         expect(requests, 3);
         expect(
           container.read(trackingControllerProvider).status,
@@ -322,21 +324,30 @@ void main() {
             .read(trackingControllerProvider)
             .nextScreenshotAt!;
         expect(
-          scheduled.difference(DateTime.now()).inSeconds,
-          inInclusiveRange(58, 60),
+          scheduled.isBefore(beforeStart.add(const Duration(seconds: 30))),
+          isFalse,
+        );
+        expect(
+          scheduled.isAfter(afterStart.add(const Duration(seconds: 60))),
+          isFalse,
         );
         await tester.pump(const Duration(minutes: 1));
         await _flush(tester);
         expect(engine.captures, 1);
         interval = 45;
+        final beforeReload = DateTime.now();
         await _act(tester, controller.reloadSettings);
+        final afterReload = DateTime.now();
+        final next = container
+            .read(trackingControllerProvider)
+            .nextScreenshotAt!;
         expect(
-          container
-              .read(trackingControllerProvider)
-              .nextScreenshotAt!
-              .difference(DateTime.now())
-              .inMinutes,
-          44,
+          next.isBefore(beforeReload.add(const Duration(seconds: 1350))),
+          isFalse,
+        );
+        expect(
+          next.isAfter(afterReload.add(const Duration(seconds: 2700))),
+          isFalse,
         );
         enabled = false;
         await _act(tester, controller.reloadSettings);

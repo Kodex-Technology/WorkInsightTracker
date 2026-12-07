@@ -20,7 +20,11 @@ Accept **Screen Recording** (screenshots) and grant **Accessibility** if prompte
 brew install create-dmg
 make create-dmg
 # Optional filename:
-make create-dmg DMG_NAME=WorkinsightTracker.dmg
+make create-dmg DMG_NAME=WorkInsightTracker.dmg
+# Optional version selection:
+make create-dmg BUMP=minor
+make create-dmg BUMP=none
+make create-dmg VERSION=1.2.0
 ```
 
 The Makefile uses FVM when available. `run-mac` still uses `.env`; release
@@ -35,8 +39,16 @@ query, or fragment. Keys containing SECRET, PASSWORD, TOKEN, AWS_, PRIVATE,
 or ACCESS_KEY are rejected, case-insensitively. These defines are extractable
 from the app: **non-secret config only**.
 
+`pubspec.yaml` is the shared version source. `make create-dmg` bumps the patch
+and build number by default, verifies the app bundle, hashes the DMG into
+`dist/release-info.json`, and prints the backend `app_version` to set for both
+platforms. Commit and push `pubspec.yaml` before creating the Windows installer;
+the Windows target never bumps the version.
+
 The installer is `dist/WorkInsightTracker.dmg`, volume **WorkInsight Tracker**.
-It contains the app, an Applications shortcut, and hidden branded artwork.
+It contains `WorkInsight Tracker.app`, an Applications shortcut, and hidden branded artwork.
+Existing users should delete the old `Witrack.app` after installing the renamed app;
+the bundle identifier and stored data are unchanged.
 `create-dmg` constructs the image. A small metadata writer configures the
 660x400 Finder window and icon placement directly, without Apple Events or
 Finder automation permissions. Without `create-dmg`, packaging explicitly
@@ -70,7 +82,7 @@ copies; a successful local launch is not proof of notarization.
 Ad-hoc rebuilds can change the app's code identity, so macOS may request Screen
 Recording again after each rebuild. Use System Settings -> Privacy & Security ->
 Screen & System Audio Recording (Screen Recording on older macOS), enable
-Witrack, then quit and reopen the installed app. A stable Developer ID signature
+WorkInsight Tracker, then quit and reopen the installed app. A stable Developer ID signature
 avoids rebuild-driven identity changes (initial user consent is still required).
 
 For distribution, set `SIGN_IDENTITY` to a Developer ID Application identity
@@ -93,9 +105,9 @@ To reproduce terminal diagnostics independently of the project directory:
 
 ```bash
 cd /
-/Applications/Witrack.app/Contents/MacOS/Witrack
+"/Applications/WorkInsight Tracker.app/Contents/MacOS/WorkInsight Tracker"
 # In a second terminal:
-log stream --predicate 'process == "Witrack"' --info
+log stream --predicate 'process == "WorkInsight Tracker"' --info
 ```
 
 ## Later polish

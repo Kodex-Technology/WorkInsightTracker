@@ -311,7 +311,7 @@ void ShowDesktopNoticeToast(const std::wstring& title,
 
   HWND hwnd = CreateWindowExW(
       WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-      kClassName, L"Witrack", WS_POPUP, x, y, kToastW, kToastH, nullptr,
+      kClassName, L"WorkInsight Tracker", WS_POPUP, x, y, kToastW, kToastH, nullptr,
       nullptr, instance, nullptr);
   if (!hwnd) {
     ReleaseGdiplus();

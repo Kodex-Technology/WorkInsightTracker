@@ -93,9 +93,9 @@ BEGIN
             VALUE "FileDescription", "WorkInsight Tracker" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "witrack" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 Witrack. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 WorkInsight Tracker. All rights reserved." "\0"
             VALUE "OriginalFilename", "witrack.exe" "\0"
-            VALUE "ProductName", "Witrack" "\0"
+            VALUE "ProductName", "WorkInsight Tracker" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

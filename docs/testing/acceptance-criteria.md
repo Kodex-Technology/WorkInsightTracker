@@ -2,7 +2,7 @@
 
 ## Phase 1 complete
 
-1. Windows app branded Witrack with premium dark/light UI
+1. Windows app branded WorkInsight Tracker with premium dark/light UI
 2. Local auth works end-to-end with persistence
 3. Native engine tracks while UI minimized to tray
 4. Start/pause/resume/stop + Idle behave per policies

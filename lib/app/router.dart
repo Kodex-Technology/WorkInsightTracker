@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/core/config/feature_catalog.dart';
 import 'package:witrack/core/config/feature_toggles.dart';
 import 'package:witrack/core/widgets/fade_slide_page.dart';
 import 'package:witrack/data/providers.dart';
+import 'package:witrack/data/app_update/app_update_service.dart';
 import 'package:witrack/features/admin/admin_screen.dart';
 import 'package:witrack/features/auth/auth_controller.dart';
 import 'package:witrack/features/auth/login_screen.dart';
@@ -18,6 +18,7 @@ import 'package:witrack/features/settings/settings_screen.dart';
 import 'package:witrack/features/shell/app_shell.dart';
 import 'package:witrack/features/splash/splash_screen.dart';
 import 'package:witrack/features/timeline/timeline_screen.dart';
+import 'package:witrack/features/update/update_required_screen.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = _AuthRefresh(ref);
@@ -28,6 +29,13 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     redirect: (context, state) async {
       final auth = ref.read(authControllerProvider);
+      final updateRequired = ref.read(appUpdateControllerProvider).shouldBlock;
+      if (updateRequired && state.matchedLocation != '/update-required') {
+        return '/update-required';
+      }
+      if (state.matchedLocation == '/update-required') {
+        return updateRequired ? null : '/splash';
+      }
       final loggingIn = state.matchedLocation == '/login';
       final splashing = state.matchedLocation == '/splash';
       final onboarding = state.matchedLocation == '/onboarding/permissions';
@@ -69,6 +77,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
+      GoRoute(
+        path: '/update-required',
+        builder: (context, state) => const UpdateRequiredScreen(),
+      ),
       GoRoute(
         path: '/splash',
         builder: (context, state) => const SplashScreen(),
@@ -149,16 +161,22 @@ class _AuthRefresh extends ChangeNotifier {
     _flagsSub = _ref.listen<FeatureToggleState>(featureTogglesProvider, (_, _) {
       notifyListeners();
     });
+    _updateSub = _ref.listen<AppUpdateState>(
+      appUpdateControllerProvider,
+      (_, _) => notifyListeners(),
+    );
   }
 
   final Ref _ref;
   late final ProviderSubscription<AuthState> _authSub;
   late final ProviderSubscription<FeatureToggleState> _flagsSub;
+  late final ProviderSubscription<AppUpdateState> _updateSub;
 
   @override
   void dispose() {
     _authSub.close();
     _flagsSub.close();
+    _updateSub.close();
     super.dispose();
   }
 }

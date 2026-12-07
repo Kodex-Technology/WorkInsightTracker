@@ -1,4 +1,4 @@
-# Witrack documentation
+# WorkInsight Tracker documentation
 
 Prefer these sources. Avoid duplicating content.
 

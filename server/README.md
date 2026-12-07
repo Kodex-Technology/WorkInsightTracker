@@ -32,4 +32,4 @@ The AWS key that was previously present in the repository-root `.env` must be ro
 
 Use `make help`, `make build`, `make deploy`, `make rollback`, `make push-env`, `make logs`, and `make status` from `server/`. `make push-env` is explicit and never runs as part of deploy.
 
-The production `.env` is `/var/www/html/uploader/shared/.env` with mode `600` and is never removed or overwritten by deploy. When adding an environment variable, use the additive `make push-env` operation so existing production values are preserved.
+The production `.env` is `/var/www/html/uploader/shared/.env` with mode `600` and is never removed or overwritten by deploy. `make push-env` updates only `API_BASE_URL`, using the desktop's root `.env.production` by default; set `ENV_SOURCE` to select another desktop configuration. Restart the uploader after updating the environment so it reloads the file. Other production values are preserved.

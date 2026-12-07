@@ -7,6 +7,7 @@ from validate_release_config import validate
 VALID = """APP_ENV=production
 API_BASE_URL=https://api.example.com/api/
 S3_SIGNING_API_BASE_URL=https://uploads.example.com/api/
+APP_DOWNLOAD_URL=
 """
 
 
@@ -18,6 +19,8 @@ class ReleaseConfigTest(unittest.TestCase):
             (VALID.replace("https://", "http://"), "API_BASE_URL"),
             (VALID.replace("https://api.example.com/api/", ""), "API_BASE_URL"),
             (VALID.replace("https://uploads.example.com/api/", ""), "S3_SIGNING"),
+            (VALID.replace("APP_DOWNLOAD_URL=", "APP_DOWNLOAD_URL=http://downloads.example.com"), "APP_DOWNLOAD_URL"),
+            (VALID.replace("APP_DOWNLOAD_URL=", "APP_DOWNLOAD_URL=https://downloads.example.com/latest"), None),
             (VALID.replace("api.example.com", "user:pass@api.example.com"), "API_BASE_URL"),
         ]
         for key in ["SECRET", "DB_PASSWORD", "AUTH_TOKEN", "AWS_REGION",

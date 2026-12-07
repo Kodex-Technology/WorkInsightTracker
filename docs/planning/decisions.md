@@ -1,5 +1,33 @@
 # Architecture decisions
 
+## Idle and Paused Gaps Extend Their Section (2026-12-07)
+
+Idle/paused time after a closed attendance section is attached to that section:
+when the gap ends (or on stop/logout/exit) the same section ID is upserted with
+`to` = gap end and `idleMs`/`pausedMs` = the gap split by wall-clock type,
+because the PHP total is sum(to − from) − (idleMs + pausedMs). The outbox row
+returns to pending whenever `to` or the totals grow, including while offline;
+oldest-first ordering sends the extended section before the next one. Only the
+attendance payload changes; local session totals are untouched.
+
+## Durable Attendance and Release Guardrails (2026-12-07)
+
+Attendance sections are written to Drift before any network attempt and
+heartbeated from the existing tracking ticker. A single serialized worker sends
+oldest sections first with exponential retry; 401 pauses until re-login and
+non-retryable 4xx responses are retained as rejected rows. Screenshot metadata
+waits until its section has reached the attendance endpoint once. App startup
+closes rows left open at their last saved heartbeat, never at the new startup
+time. Schema v9 adds this outbox without changing the PHP contract.
+
+`pubspec.yaml` is the release version source. macOS bumps before packaging and
+verifies bundle version metadata; Windows consumes that exact checked-in version
+and refuses a repeat of its locally recorded prior Windows build. The app
+compares numeric version segments and blocks only older release builds, using
+the last successful server requirement offline; debug/profile remain fail-open.
+Screenshot capture scheduling draws a fresh secure integer delay in the latter
+half of the configured maximum interval.
+
 ## Local Accounting and Runtime Recovery Repairs (2026-12-03)
 
 Local interval rows store run-clock deltas; dashboard overlays add only the live

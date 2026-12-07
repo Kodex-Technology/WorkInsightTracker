@@ -49,6 +49,22 @@ def validate(path: Path) -> None:
             valid = False
         if not valid:
             raise ValueError(f"{key} must be an HTTPS URL without credentials, query, or fragment.")
+    download_url = values.get("APP_DOWNLOAD_URL", "")
+    if download_url:
+        try:
+            url = urlsplit(download_url)
+            valid_download = (
+                url.scheme == "https"
+                and bool(url.hostname)
+                and not url.username
+                and not url.password
+                and not any(character.isspace() for character in download_url)
+            )
+            url.port
+        except ValueError:
+            valid_download = False
+        if not valid_download:
+            raise ValueError("APP_DOWNLOAD_URL must be an HTTPS URL without credentials, query, or fragment.")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# Witrack
+# WorkInsight Tracker
 
 Premium Windows/macOS desktop time and activity tracking.
 
@@ -22,6 +22,7 @@ flutter run -d windows
 ```
 
 Desktop API configuration uses `https://dev.kodextech.com/WorkInsight-Backend-PHP/api/` for the WorkInsight PHP API and `https://uploader.workinsight.net/api/` for screenshot signing. Production builds require HTTPS endpoints from `.env.production`.
+Set `APP_VERSION_OVERRIDE=0.0.1` in `.env` to test the update gate in debug; release builds ignore it.
 
 ## Useful commands
 

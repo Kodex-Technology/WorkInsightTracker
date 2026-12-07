@@ -198,6 +198,26 @@ class SyncOutbox extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
+class AttendanceOutbox extends Table {
+  TextColumn get sectionId => text()();
+  TextColumn get userId => text()();
+  DateTimeColumn get startedAt => dateTime()();
+  DateTimeColumn get lastTo => dateTime()();
+  IntColumn get idleMs => integer()();
+  IntColumn get pausedMs => integer()();
+  TextColumn get projectId => text().nullable()();
+  TextColumn get note => text().nullable()();
+  BoolColumn get closed => boolean().withDefault(const Constant(false))();
+  DateTimeColumn get syncedTo => dateTime().nullable()();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  IntColumn get attempts => integer().withDefault(const Constant(0))();
+  TextColumn get lastError => text().nullable()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {sectionId};
+}
+
 class AuditEvents extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get type => text()();
@@ -222,6 +242,7 @@ class AuditEvents extends Table {
     AppSettings,
     PermissionStates,
     SyncOutbox,
+    AttendanceOutbox,
     AuditEvents,
   ],
 )
@@ -229,7 +250,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _open());
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -285,7 +306,16 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(screenshots, screenshots.uploadedAt);
       }
       if (from >= 2 && from < 8) {
-        await m.addColumn(screenshots, screenshots.sectionId);
+        final columns = await customSelect('PRAGMA table_info(screenshots)')
+            .get();
+        if (!columns.any(
+          (column) => column.read<String>('name') == 'section_id',
+        )) {
+          await m.addColumn(screenshots, screenshots.sectionId);
+        }
+      }
+      if (from < 9) {
+        await m.createTable(attendanceOutbox);
       }
     },
   );

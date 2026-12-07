@@ -7,7 +7,7 @@ Use after M3+ for native paths. Check boxes during verification runs.
 - [ ] App launches to splash then shell
 - [ ] Dark theme looks correct; light theme toggles if exposed
 - [ ] Window resize retains usable layout
-- [ ] Title / branding shows Witrack
+- [ ] Title / branding shows WorkInsight Tracker
 
 ## Tracking vertical slice
 
