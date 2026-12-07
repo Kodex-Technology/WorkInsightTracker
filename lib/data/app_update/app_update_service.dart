@@ -81,8 +81,12 @@ class AppUpdateService {
     }
 
     try {
+      _log(
+        'request method=POST endpoint=tracker/app-details '
+        'platform=$platform authenticated=${user?.token?.isNotEmpty == true}',
+      );
       final response = await _client
-          .get(
+          .post(
             _endpoint(),
             headers: {
               'Accept': 'application/json',
@@ -91,6 +95,7 @@ class AppUpdateService {
             },
           )
           .timeout(const Duration(seconds: 8));
+      _log('response status=${response.statusCode}');
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException('http_${response.statusCode}');
       }
@@ -185,6 +190,8 @@ class AppUpdateService {
 
   void _log(String message) {
     developer.log(message, name: 'witrack.version');
+    // ignore: avoid_print
+    print('[witrack.version] $message');
   }
 }
 
@@ -192,11 +199,16 @@ class AppUpdateController extends Notifier<AppUpdateState> {
   Timer? _timer;
   bool _checking = false;
   bool _disposed = false;
+  bool _recheckAfterAuthChange = false;
 
   @override
   AppUpdateState build() {
     final installedVersion = ref.watch(installedAppVersionProvider);
     ref.listen(authControllerProvider, (_, _) {
+      if (_checking) {
+        _recheckAfterAuthChange = true;
+        return;
+      }
       scheduleMicrotask(() {
         if (!_disposed) unawaited(checkNow());
       });
@@ -230,15 +242,24 @@ class AppUpdateController extends Notifier<AppUpdateState> {
           isRelease: kReleaseMode,
         ),
       );
-      state = await service.check(ref.read(authControllerProvider).user);
+      final result = await service.check(ref.read(authControllerProvider).user);
+      if (!_disposed && !_recheckAfterAuthChange) state = result;
     } catch (error) {
       developer.log(
         'Update check unavailable: ${error.runtimeType}',
         name: 'witrack.version',
       );
-      state = AppUpdateState(installedVersion: state.installedVersion);
+      // ignore: avoid_print
+      print('[witrack.version] check unavailable error=${error.runtimeType}');
+      if (!_disposed && !_recheckAfterAuthChange) {
+        state = AppUpdateState(installedVersion: state.installedVersion);
+      }
     } finally {
       _checking = false;
+      if (_recheckAfterAuthChange && !_disposed) {
+        _recheckAfterAuthChange = false;
+        unawaited(checkNow());
+      }
     }
   }
 }

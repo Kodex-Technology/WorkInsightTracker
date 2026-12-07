@@ -24,6 +24,12 @@ version still recorded as the previous Windows release in local
 The optional `APP_DOWNLOAD_URL` is an HTTPS web page for the in-app update
 button. It is not an API base URL.
 
+The version check sends `POST /api/tracker/app-details` with the signed-in
+user's bearer token. Check the `[witrack.version]` console logs for the
+response status and version decision. For debug testing, set
+`APP_VERSION_OVERRIDE` to a version lower than the server's version and restart
+the app. Release builds use the installed version and ignore this override.
+
 ## Firebase C++ SDK disk requirement
 
 `firebase_core` on Windows downloads `firebase_cpp_sdk_windows_*.zip` (~900MB+) and extracts it under `build/windows/`. Plan for **several GB free** on the drive hosting the project (or set `FIREBASE_CPP_SDK_DIR` to a pre-extracted SDK path).
