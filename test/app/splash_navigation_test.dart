@@ -14,6 +14,7 @@ import 'package:witrack/data/app_update/app_update_service.dart';
 import 'package:witrack/data/providers.dart';
 import 'package:witrack/data/settings/settings_repository.dart';
 import 'package:witrack/features/auth/auth_controller.dart';
+import 'package:witrack/features/shell/app_shell.dart';
 
 class _LoadingAuthController extends AuthController {
   @override
@@ -289,6 +290,60 @@ void main() {
       expect(find.text('Admin console'), findsNothing);
     });
   }
+
+  testWidgets('account menu shows the signed-in user profile image', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final db = AppDatabase(NativeDatabase.memory());
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        appDatabaseProvider.overrideWithValue(db),
+        appUpdateHttpClientProviderOverride,
+      ],
+    );
+    await container
+        .read(authRepositoryProvider)
+        .signInWithPortalToken(
+          'test-token',
+          userData: {
+            'id': 42,
+            'email': 'person@example.test',
+            'first_name': 'Test',
+            'profile_image': 'https://example.test/profile.png',
+            'user_role': {'role_type': 'employee'},
+          },
+        );
+    await container
+        .read(settingsRepositoryProvider)
+        .save(const TrackingSettings(onboardingCompleted: true));
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() async {
+      container.dispose();
+      await tester.binding.setSurfaceSize(null);
+      await db.close();
+    });
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const WitrackApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(AppConstants.splashDuration);
+    for (var attempt = 0; attempt < 20; attempt++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    final avatar = tester.widget<ProfileAvatar>(find.byType(ProfileAvatar));
+    expect(avatar.imageUrl, 'https://example.test/profile.png');
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    expect(find.text('person@example.test'), findsWidgets);
+    expect(find.text('Sign out'), findsOneWidget);
+  });
 
   testWidgets(
     'update-required guard blocks login and deep-link login locations',

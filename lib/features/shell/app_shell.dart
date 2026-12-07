@@ -297,6 +297,7 @@ class AppShell extends ConsumerWidget {
                   status: status,
                   themeMode: themeMode,
                   email: auth.user?.email ?? '',
+                  profileImage: auth.user?.profileImage,
                   onToggleTheme: () =>
                       ref.read(themeModeProvider.notifier).toggle(),
                   onSignOut: () async {
@@ -350,6 +351,7 @@ class _DesktopTopBar extends StatelessWidget {
     required this.status,
     required this.themeMode,
     required this.email,
+    required this.profileImage,
     required this.onToggleTheme,
     required this.onSignOut,
   });
@@ -358,6 +360,7 @@ class _DesktopTopBar extends StatelessWidget {
   final TrackingStatus status;
   final ThemeMode themeMode;
   final String email;
+  final String? profileImage;
   final VoidCallback onToggleTheme;
   final Future<void> Function() onSignOut;
 
@@ -450,9 +453,9 @@ class _DesktopTopBar extends StatelessWidget {
                   PopupMenuItem(enabled: false, child: Text(email)),
                   const PopupMenuItem(value: 'logout', child: Text('Sign out')),
                 ],
-                child: const Padding(
-                  padding: EdgeInsets.all(6),
-                  child: Icon(Icons.account_circle_outlined, size: 22),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: ProfileAvatar(imageUrl: profileImage),
                 ),
               ),
             ],
@@ -470,6 +473,57 @@ class _DesktopTopBar extends StatelessWidget {
       TrackingStatus.error => const Color(0xFFE11D48),
       _ => const Color(0xFF94A3B8),
     };
+  }
+}
+
+class ProfileAvatar extends StatefulWidget {
+  const ProfileAvatar({super.key, this.imageUrl});
+
+  final String? imageUrl;
+
+  @override
+  State<ProfileAvatar> createState() => _ProfileAvatarState();
+}
+
+class _ProfileAvatarState extends State<ProfileAvatar> {
+  bool _imageFailed = false;
+
+  @override
+  void didUpdateWidget(ProfileAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imageUrl != widget.imageUrl) _imageFailed = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final url = widget.imageUrl?.trim();
+    final uri = url == null ? null : Uri.tryParse(url);
+    final image =
+        !_imageFailed &&
+            uri != null &&
+            (uri.scheme == 'https' || uri.scheme == 'http') &&
+            uri.host.isNotEmpty
+        ? NetworkImage(url!)
+        : null;
+    return CircleAvatar(
+      radius: 16,
+      backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.15),
+      foregroundImage: image,
+      onForegroundImageError: image == null
+          ? null
+          : (error, stackTrace) {
+              debugPrint(
+                '[witrack.profile] profile image failed errorType=${error.runtimeType}',
+              );
+              if (mounted) setState(() => _imageFailed = true);
+            },
+      child: Icon(
+        Icons.person_rounded,
+        size: 20,
+        color: theme.colorScheme.primary,
+      ),
+    );
   }
 }
 

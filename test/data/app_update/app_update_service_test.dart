@@ -1,11 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/data/app_update/app_update_service.dart';
 import 'package:witrack/data/auth/auth_models.dart';
+import 'package:witrack/data/providers.dart';
+import 'package:witrack/features/auth/auth_controller.dart';
 
 const _user = AuthUser(
   id: 'user-id',
@@ -13,6 +18,13 @@ const _user = AuthUser(
   displayName: 'Person',
   token: 'test-secret-token',
 );
+
+class _TestAuthController extends AuthController {
+  @override
+  AuthState build() => const AuthState(isLoading: false);
+
+  void signIn() => state = const AuthState(user: _user, isLoading: false);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -59,6 +71,9 @@ void main() {
     final windows = await service.check(_user);
     expect(windows.requiredVersion, '2.0');
     expect(windows.shouldBlock, isTrue);
+    expect(requests.single.method, 'POST');
+    expect(requests.single.body, isEmpty);
+    expect(requests.single.url.path, '/tracker/app-details');
     expect(
       requests.single.headers['authorization'],
       'Bearer test-secret-token',
@@ -144,5 +159,62 @@ void main() {
       enforce: true,
     );
     expect((await service.check(null)).shouldBlock, isFalse);
+  });
+
+  testWidgets('sign-in during a version check retries with the new token', (
+    tester,
+  ) async {
+    await AppEnv.initialize(
+      overrides: {
+        'API_BASE_URL': 'https://api.example.test/api/',
+        'S3_SIGNING_API_BASE_URL': 'https://signer.example.test/api/',
+        'APP_VERSION_OVERRIDE': '0.1',
+      },
+      loadFiles: false,
+    );
+    final prefs = await preferences();
+    final firstResponse = Completer<http.Response>();
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (requests.length == 1) return firstResponse.future;
+      return http.Response(
+        '{"success":true,"data":[{"platform":"mac","app_version":"1.0"},{"platform":"window","app_version":"1.0"}]}',
+        200,
+      );
+    });
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        appUpdateHttpClientProvider.overrideWithValue(client),
+        installedAppVersionProvider.overrideWithValue('0.1'),
+        authControllerProvider.overrideWith(_TestAuthController.new),
+      ],
+    );
+    addTearDown(() {
+      container.dispose();
+      client.close();
+    });
+
+    container.read(appUpdateControllerProvider);
+    await tester.pump();
+    expect(requests, hasLength(1));
+    expect(requests.first.method, 'POST');
+    expect(requests.first.headers.containsKey('authorization'), isFalse);
+
+    (container.read(authControllerProvider.notifier) as _TestAuthController)
+        .signIn();
+    firstResponse.complete(http.Response('{}', 401));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump();
+    }
+
+    expect(requests, hasLength(2));
+    expect(requests.last.method, 'POST');
+    expect(requests.last.headers['authorization'], 'Bearer test-secret-token');
+    final result = container.read(appUpdateControllerProvider);
+    expect(result.requiredVersion, '1.0');
+    expect(result.shouldBlock, isTrue);
+    expect(result.isChecking, isFalse);
   });
 }
