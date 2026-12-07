@@ -136,10 +136,16 @@ class AttendanceOutboxWorker {
 
       final status = response.statusCode;
       if (status >= 200 && status < 300) {
-        await _repository.markSynced(section.sectionId, section.lastTo);
+        await _repository.markSynced(
+          section.sectionId,
+          section.lastTo,
+          idleMs: section.idleMs,
+          pausedMs: section.pausedMs,
+        );
         _failures = 0;
         _log(
-          'synced id=${section.sectionId} to=${section.lastTo.toUtc().toIso8601String()}',
+          'synced id=${section.sectionId} to=${section.lastTo.toUtc().toIso8601String()} '
+          'idleMs=${section.idleMs} pausedMs=${section.pausedMs}',
         );
         continue;
       }

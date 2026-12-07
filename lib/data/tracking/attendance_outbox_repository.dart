@@ -21,9 +21,12 @@ class AttendanceOutboxRepository {
     final closedEarlierThanLastUpdate =
         closed && old != null && lastTo.isBefore(old.lastTo);
     final syncedTo = closedEarlierThanLastUpdate ? null : old?.syncedTo;
+    // A gap can raise idle / paused without moving `to` (same second).
+    final totalsChanged =
+        old != null && (old.idleMs != idleMs || old.pausedMs != pausedMs);
     final status = old?.status == 'rejected'
         ? 'rejected'
-        : syncedTo != null && !syncedTo.isBefore(lastTo)
+        : !totalsChanged && syncedTo != null && !syncedTo.isBefore(lastTo)
         ? 'synced'
         : 'pending';
     await _db
@@ -85,9 +88,19 @@ class AttendanceOutboxRepository {
     );
   }
 
-  Future<void> markSynced(String sectionId, DateTime sentTo) async {
+  /// [idleMs] / [pausedMs] are the values that were sent; a row updated while
+  /// the request was in flight stays pending.
+  Future<void> markSynced(
+    String sectionId,
+    DateTime sentTo, {
+    int? idleMs,
+    int? pausedMs,
+  }) async {
     final row = await getSection(sectionId);
     if (row == null) return;
+    final totalsChanged =
+        (idleMs != null && idleMs != row.idleMs) ||
+        (pausedMs != null && pausedMs != row.pausedMs);
     final syncedTo = row.syncedTo == null || row.syncedTo!.isBefore(sentTo)
         ? sentTo
         : row.syncedTo!;
@@ -96,7 +109,9 @@ class AttendanceOutboxRepository {
     )..where((item) => item.sectionId.equals(sectionId))).write(
       AttendanceOutboxCompanion(
         syncedTo: Value(syncedTo),
-        status: Value(syncedTo.isBefore(row.lastTo) ? 'pending' : 'synced'),
+        status: Value(
+          totalsChanged || syncedTo.isBefore(row.lastTo) ? 'pending' : 'synced',
+        ),
         lastError: const Value(null),
         updatedAt: Value(DateTime.now().toUtc()),
       ),

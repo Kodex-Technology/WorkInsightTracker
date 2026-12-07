@@ -177,6 +177,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     'pausedMs': 0,
   };
   TrackingSection? _section;
+  SectionGap? _gap;
   DateTime? _lastSectionEndedAt;
   TrackingStatus? _captureSkipStatus;
   DateTime? _productivityWindowStart;
@@ -684,6 +685,9 @@ class TrackingController extends Notifier<TrackingUiState> {
 
   void _openSection(String reason, DateTime at) {
     if (_section != null) return;
+    // The gap that follows the previous section ends exactly where this one
+    // opens, so sections stay contiguous.
+    final gapWrite = _endGap(reason, at);
     final lastEnd = _lastSectionEndedAt;
     if (lastEnd != null && at.isBefore(lastEnd)) at = lastEnd;
     _clock.tick(at);
@@ -706,7 +710,12 @@ class TrackingController extends Notifier<TrackingUiState> {
       'opened id=${section.id} reason=$reason '
       'from=${utc.toIso8601String()} fromKarachi=$karachi',
     );
-    unawaited(_writeAttendanceSection(section, at));
+    // Extended section first so the outbox never sees the new one ahead of it.
+    unawaited(
+      gapWrite == null
+          ? _writeAttendanceSection(section, at)
+          : gapWrite.then((_) => _writeAttendanceSection(section, at)),
+    );
   }
 
   Future<void>? _closeSection(
@@ -715,7 +724,11 @@ class TrackingController extends Notifier<TrackingUiState> {
     int? secondsSinceLastInput,
   }) {
     final section = _section;
-    if (section == null) return null;
+    if (section == null) {
+      // Stop / logout / exit while still idle or paused ends the gap here.
+      if (reason == 'idle' || reason == 'pause') return null;
+      return _endGap(reason, at);
+    }
     _section = null;
     _consoleSummaryTimer?.cancel();
     _clock.tick(at);
@@ -734,8 +747,104 @@ class TrackingController extends Notifier<TrackingUiState> {
       'screenshotCount=${section.screenshotCount}'
       '${reason == 'idle' ? ' endSource=${secondsSinceLastInput == null ? 'eventTime' : 'lastInput'}' : ''}',
     );
+    final inSection = _inSectionTotals(section);
+    if (reason == 'idle' || reason == 'pause') {
+      // The idle / paused time after this section belongs to it: keep the
+      // section's end where it is and extend it when the gap ends.
+      final type = reason == 'idle' ? GapType.idle : GapType.paused;
+      _gap = SectionGap(
+        section: section,
+        type: type,
+        startedAt: end,
+        inSectionIdleMs: inSection.idleMs,
+        inSectionPausedMs: inSection.pausedMs,
+        heartbeatAt: at,
+      );
+      _sectionLog(
+        'gap started type=${type.name} id=${section.id} '
+        'start=${end.toUtc().toIso8601String()}',
+      );
+    } else {
+      _logFinalPayload(section, end, inSection.idleMs, inSection.pausedMs);
+    }
     return _writeAttendanceSection(section, end, closed: true);
   }
+
+  Future<void>? _endGap(String reason, DateTime at) {
+    final gap = _gap;
+    if (gap == null) return null;
+    _gap = null;
+    final section = gap.section;
+    final end = gap.endAt(at);
+    final totals = gap.totals(end);
+    _lastSectionEndedAt = end;
+    _sectionLog(
+      'gap ended type=${gap.type.name} id=${section.id} reason=$reason '
+      'end=${end.toUtc().toIso8601String()} '
+      'idleMs=${totals.idleMs} pausedMs=${totals.pausedMs}',
+    );
+    _logFinalPayload(section, end, totals.idleMs, totals.pausedMs);
+    final userId = section.userId;
+    if (userId == null) return Future<void>.value();
+    return _saveAttendanceSection(
+      section: section,
+      to: end,
+      userId: userId,
+      idleMs: totals.idleMs,
+      pausedMs: totals.pausedMs,
+      closed: true,
+    );
+  }
+
+  /// Keeps the outbox row of the section the open gap belongs to current.
+  void _heartbeatGap(DateTime now) {
+    final gap = _gap;
+    final userId = gap?.section.userId;
+    if (gap == null || userId == null) return;
+    if (now.difference(gap.lastHeartbeatAt) < const Duration(minutes: 1)) {
+      return;
+    }
+    gap.lastHeartbeatAt = now;
+    final to = gap.endAt(now);
+    final totals = gap.totals(to);
+    _sectionLog(
+      'gap heartbeat type=${gap.type.name} id=${gap.section.id} '
+      'to=${to.toUtc().toIso8601String()} '
+      'idleMs=${totals.idleMs} pausedMs=${totals.pausedMs}',
+    );
+    unawaited(
+      _saveAttendanceSection(
+        section: gap.section,
+        to: to,
+        userId: userId,
+        idleMs: totals.idleMs,
+        pausedMs: totals.pausedMs,
+        closed: true,
+      ),
+    );
+  }
+
+  void _logFinalPayload(
+    TrackingSection section,
+    DateTime to,
+    int idleMs,
+    int pausedMs,
+  ) {
+    _sectionLog(
+      'final payload id=${section.id} '
+      'from=${section.startedAt.toUtc().toIso8601String()} '
+      'to=${to.toUtc().toIso8601String()} idleMs=$idleMs pausedMs=$pausedMs',
+    );
+  }
+
+  ({int idleMs, int pausedMs}) _inSectionTotals(TrackingSection section) => (
+    idleMs: (_clock.idle.inMilliseconds - section.idleBaselineMs)
+        .clamp(0, 1 << 62)
+        .toInt(),
+    pausedMs: (_clock.paused.inMilliseconds - section.pausedBaselineMs)
+        .clamp(0, 1 << 62)
+        .toInt(),
+  );
 
   Future<void> _writeAttendanceSection(
     TrackingSection section,
@@ -744,12 +853,9 @@ class TrackingController extends Notifier<TrackingUiState> {
   }) {
     final userId = section.userId;
     if (userId == null) return Future<void>.value();
-    final idleMs = (_clock.idle.inMilliseconds - section.idleBaselineMs)
-        .clamp(0, 1 << 62)
-        .toInt();
-    final pausedMs = (_clock.paused.inMilliseconds - section.pausedBaselineMs)
-        .clamp(0, 1 << 62)
-        .toInt();
+    final totals = _inSectionTotals(section);
+    final idleMs = totals.idleMs;
+    final pausedMs = totals.pausedMs;
     return _saveAttendanceSection(
       section: section,
       to: to,
@@ -867,7 +973,9 @@ class TrackingController extends Notifier<TrackingUiState> {
 
   Future<void> pause() async {
     if (!state.status.canPause) return;
-    final attendanceWrite = _closeSection('pause', _now());
+    final pausedAt = _now();
+    final attendanceWrite = _closeSection('pause', pausedAt);
+    _gap?.markPaused(pausedAt);
     if (attendanceWrite != null) await attendanceWrite;
     _consoleSummaryTimer?.cancel();
     state = state.copyWith(clearNextScreenshot: true);
@@ -1527,6 +1635,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       );
     } else if (event.status == TrackingStatus.paused) {
       unawaited(_closeSection('pause', event.at) ?? Future<void>.value());
+      _gap?.markPaused(event.at);
     }
     _clock.transition(event.status, event.at);
     state = state.copyWith(
@@ -1663,6 +1772,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     _uiTicker?.cancel();
     _persistTick = 0;
     _uiTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      _heartbeatGap(_now());
       final before = _clock.snapshotMs();
       _clock.tick(_now());
       final after = _clock.snapshotMs();

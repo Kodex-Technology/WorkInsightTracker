@@ -1,5 +1,15 @@
 # Architecture decisions
 
+## Idle and Paused Gaps Extend Their Section (2026-12-07)
+
+Idle/paused time after a closed attendance section is attached to that section:
+when the gap ends (or on stop/logout/exit) the same section ID is upserted with
+`to` = gap end and `idleMs`/`pausedMs` = the gap split by wall-clock type,
+because the PHP total is sum(to − from) − (idleMs + pausedMs). The outbox row
+returns to pending whenever `to` or the totals grow, including while offline;
+oldest-first ordering sends the extended section before the next one. Only the
+attendance payload changes; local session totals are untouched.
+
 ## Durable Attendance and Release Guardrails (2026-12-07)
 
 Attendance sections are written to Drift before any network attempt and

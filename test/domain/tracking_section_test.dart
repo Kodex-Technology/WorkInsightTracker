@@ -54,4 +54,42 @@ void main() {
       );
     },
   );
+
+  group('SectionGap', () {
+    SectionGap gap(GapType type, DateTime at) => SectionGap(
+      section: section(),
+      type: type,
+      startedAt: at,
+      inSectionIdleMs: 1000,
+      inSectionPausedMs: 2000,
+    );
+    DateTime min(int minutes) => start.add(Duration(minutes: minutes));
+
+    test('idle gap counts from the backdated last input to the return', () {
+      final current = gap(GapType.idle, min(30));
+      expect(current.totals(min(40)), (idleMs: 601000, pausedMs: 2000));
+    });
+
+    test('manual pause gap is all paused time', () {
+      final current = gap(GapType.paused, min(30))..markPaused(min(31));
+      expect(current.totals(min(40)), (idleMs: 1000, pausedMs: 602000));
+    });
+
+    test('idle then pause splits at the pause time and sums to the gap', () {
+      final current = gap(GapType.idle, min(30))..markPaused(min(35));
+      current.markPaused(min(37));
+      final totals = current.totals(min(40));
+      expect(totals, (idleMs: 301000, pausedMs: 302000));
+      expect(totals.idleMs + totals.pausedMs - 3000, 600000);
+    });
+
+    test('an end before the start or a pause after the end is clamped', () {
+      expect(gap(GapType.idle, min(30)).totals(min(20)), (
+        idleMs: 1000,
+        pausedMs: 2000,
+      ));
+      final current = gap(GapType.idle, min(30))..markPaused(min(50));
+      expect(current.totals(min(40)), (idleMs: 601000, pausedMs: 2000));
+    });
+  });
 }

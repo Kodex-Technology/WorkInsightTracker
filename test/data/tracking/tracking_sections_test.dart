@@ -85,10 +85,11 @@ class _Features extends FeatureToggleController {
 }
 
 class _Settings extends SettingsRepository {
-  _Settings(super.db, {this.autoPause = false});
+  _Settings(super.db, {this.autoPause = false, this.intervalMinutes = 1});
   final bool autoPause;
+  final int intervalMinutes;
   TrackingSettings get settings => TrackingSettings(
-    screenshotIntervalMinutes: 1,
+    screenshotIntervalMinutes: intervalMinutes,
     autoPauseOnIdle: autoPause,
   );
   @override
@@ -220,7 +221,11 @@ class _Engine implements TrackingEngine {
 }
 
 class _Harness {
-  _Harness(WidgetTester tester, {bool autoPause = false}) {
+  _Harness(
+    WidgetTester tester, {
+    bool autoPause = false,
+    int intervalMinutes = 1,
+  }) {
     engine = _Engine(() => now);
     store = _Store(db);
     api = TrackerApiController(
@@ -258,7 +263,7 @@ class _Harness {
         featureTogglesProvider.overrideWith(_Features.new),
         trackingEngineProvider.overrideWithValue(engine),
         settingsRepositoryProvider.overrideWithValue(
-          _Settings(db, autoPause: autoPause),
+          _Settings(db, autoPause: autoPause, intervalMinutes: intervalMinutes),
         ),
         screenshotStoreProvider.overrideWithValue(store),
         trackerApiControllerProvider.overrideWithValue(api),
@@ -310,6 +315,10 @@ class _Harness {
       await tester.pump();
     }
   }
+
+  /// Last request body the backend received for a section.
+  Map<String, dynamic> finalBody(String id) =>
+      attendance.lastWhere((body) => body['id'] == id);
 
   Future<void> start(WidgetTester tester) async {
     await flush(tester);
@@ -404,12 +413,20 @@ void main() {
           .read(sessionRepositoryProvider)
           .trackedToday('user', now: harness.now.toLocal());
       expect(trackedToday, const Duration(minutes: 11));
+      final first = harness.attendance.first['id'];
+      final secondId = harness.attendance.last['id'];
+      expect(secondId, isNot(first));
       expect(
-        harness.attendance.every(
-          (body) => body['pausedMs'] == 0 && body['idleMs'] == 0,
-        ),
-        isTrue,
+        harness.finalBody(first as String),
+        containsPair('pausedMs', 120000),
       );
+      expect(harness.finalBody(first), containsPair('idleMs', 0));
+      expect(
+        harness.finalBody(secondId as String),
+        containsPair('pausedMs', 0),
+      );
+      // Dashboard numbers come from the session rows and ignore the outbox.
+      expect(trackedToday, const Duration(minutes: 11));
     },
   );
 
@@ -498,11 +515,9 @@ void main() {
       await harness.flush(tester);
       final first = harness.attendance.last;
       expect(first['to'] as int, greaterThan(first['from'] as int));
-      final count = harness.attendance.length;
       await harness.advance(tester, const Duration(minutes: 2));
       await harness.controller.captureTestScreenshot();
       expect(harness.engine.captures, 0);
-      expect(harness.attendance.length, count);
       expect(
         harness.container.read(trackingControllerProvider).nextScreenshotAt,
         isNull,
@@ -510,8 +525,12 @@ void main() {
       await harness.controller.resume();
       await harness.advance(tester, const Duration(minutes: 1));
       final next = harness.attendance.last;
+      final extended = harness.finalBody(first['id'] as String);
       expect(next['id'], isNot(first['id']));
-      expect(next['from'] as int, greaterThanOrEqualTo(first['to'] as int));
+      expect(next['from'], extended['to']);
+      // Paused at the very start: the section keeps its 1 s minimum.
+      expect(extended['to'], (first['from'] as int) + 120);
+      expect(extended['pausedMs'], 119000);
       expect(next['pausedMs'], 0);
       expect(next['idleMs'], 0);
       expect(harness.engine.captures, 1);
@@ -764,5 +783,318 @@ void main() {
       harness.attendance.last['to'],
       (harness.attendance.first['from'] as int) + 20,
     );
+  });
+
+  group('idle / paused gap belongs to the section it follows', () {
+    int epoch(int minute) =>
+        DateTime.utc(2026, 12, 3, 10, minute).millisecondsSinceEpoch ~/ 1000;
+
+    Future<AttendanceOutboxData> row(_Harness harness, String id) async {
+      final found = await harness.container
+          .read(attendanceOutboxRepositoryProvider)
+          .getSection(id);
+      if (found == null) fail('Expected outbox row $id.');
+      return found;
+    }
+
+    testWidgets('idle 10:30 detected 10:35 return 10:40 extends section one', (
+      tester,
+    ) async {
+      final lines = <String>[];
+      await runZoned(
+        () async {
+          final harness = _Harness(tester, intervalMinutes: 10);
+          await harness.start(tester);
+          final id = harness.attendance.first['id'] as String;
+          await harness.advance(tester, const Duration(minutes: 35));
+          harness.engine.emit(TrackingStatus.idle, idleAge: 300);
+          await harness.flush(tester);
+          expect(harness.finalBody(id), containsPair('to', epoch(30)));
+          await harness.advance(tester, const Duration(minutes: 5));
+          harness.engine.emit(TrackingStatus.tracking);
+          await harness.advance(tester, const Duration(minutes: 11));
+          await harness.controller.stop();
+          await harness.flush(tester);
+
+          expect(harness.finalBody(id), {
+            'id': id,
+            'employmentId': 'user',
+            'from': epoch(0),
+            'to': epoch(40),
+            'idleMs': 600000,
+            'pausedMs': 0,
+            'note': '',
+            'projectId': null,
+          });
+          final next = harness.attendance.firstWhere(
+            (body) => body['id'] != id,
+          );
+          expect(next['from'], epoch(40));
+          expect(harness.finalBody(next['id'] as String), {
+            'id': next['id'],
+            'employmentId': 'user',
+            'from': epoch(40),
+            'to': epoch(51),
+            'idleMs': 0,
+            'pausedMs': 0,
+            'note': '',
+            'projectId': null,
+          });
+          expect((await row(harness, id)).status, 'synced');
+
+          // Screenshots exist only for the active parts of each section.
+          final shots = await harness.db.select(harness.db.screenshots).get();
+          for (final shot in shots) {
+            final at = shot.takenAt.toUtc();
+            if (shot.sectionId == id) {
+              expect(at.isAfter(DateTime.utc(2026, 12, 3, 10, 30)), isFalse);
+            } else {
+              expect(at.isBefore(DateTime.utc(2026, 12, 3, 10, 40)), isFalse);
+            }
+          }
+          expect(shots.where((shot) => shot.sectionId == id), isNotEmpty);
+          expect(shots.where((shot) => shot.sectionId != id), isNotEmpty);
+
+          // Local numbers keep their own idle accounting (5 min, not 10) and
+          // the Today total is the whole tracked span.
+          final sessions = await harness.db
+              .select(harness.db.trackingSessions)
+              .get();
+          expect(
+            sessions.fold<int>(0, (sum, row) => sum + row.idleMs),
+            const Duration(minutes: 5).inMilliseconds,
+          );
+          final today = await harness.container
+              .read(sessionRepositoryProvider)
+              .trackedToday('user', now: harness.now.toLocal());
+          expect(today, const Duration(minutes: 51));
+        },
+        zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => lines.add(line),
+        ),
+      );
+      expect(
+        lines.any(
+          (line) =>
+              line.startsWith('[witrack.sections] gap started type=idle') &&
+              line.contains('start=2026-12-03T10:30:00.000Z'),
+        ),
+        isTrue,
+      );
+      expect(
+        lines.any(
+          (line) =>
+              line.startsWith('[witrack.sections] gap ended type=idle') &&
+              line.contains('end=2026-12-03T10:40:00.000Z') &&
+              line.contains('idleMs=600000 pausedMs=0'),
+        ),
+        isTrue,
+      );
+      expect(
+        lines.where(
+          (line) =>
+              line.startsWith('[witrack.sections] final payload') &&
+              line.contains('to=2026-12-03T10:40:00.000Z idleMs=600000'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    testWidgets('manual pause 10:30 resume 10:40 extends section one', (
+      tester,
+    ) async {
+      final harness = _Harness(tester, intervalMinutes: 10);
+      await harness.start(tester);
+      final id = harness.attendance.first['id'] as String;
+      await harness.advance(tester, const Duration(minutes: 30));
+      await harness.controller.pause();
+      await harness.advance(tester, const Duration(minutes: 10));
+      await harness.controller.resume();
+      await harness.advance(tester, const Duration(minutes: 1));
+      expect(harness.finalBody(id), containsPair('from', epoch(0)));
+      expect(harness.finalBody(id), containsPair('to', epoch(40)));
+      expect(harness.finalBody(id), containsPair('pausedMs', 600000));
+      expect(harness.finalBody(id), containsPair('idleMs', 0));
+      final next = harness.attendance.firstWhere((body) => body['id'] != id);
+      expect(next['from'], epoch(40));
+      expect(harness.engine.captures, greaterThan(0));
+    });
+
+    testWidgets('idle then auto-pause then resume splits the gap by type', (
+      tester,
+    ) async {
+      final harness = _Harness(tester, autoPause: true, intervalMinutes: 10);
+      await harness.start(tester);
+      final id = harness.attendance.first['id'] as String;
+      await harness.advance(tester, const Duration(minutes: 35));
+      harness.engine.emit(TrackingStatus.idle, idleAge: 300);
+      await harness.flush(tester);
+      expect(harness.engine.status, TrackingStatus.paused);
+      await harness.advance(tester, const Duration(minutes: 5));
+      await harness.controller.resume();
+      await harness.flush(tester);
+      final body = harness.finalBody(id);
+      expect(body['from'], epoch(0));
+      expect(body['to'], epoch(40));
+      expect(body['idleMs'], 300000);
+      expect(body['pausedMs'], 300000);
+      expect(
+        (body['idleMs'] as int) + (body['pausedMs'] as int),
+        ((body['to'] as int) - epoch(30)) * 1000,
+      );
+      final next = harness.attendance.firstWhere((item) => item['id'] != id);
+      expect(next['from'], epoch(40));
+    });
+
+    for (final paused in [true, false]) {
+      testWidgets(
+        'stop while ${paused ? 'paused' : 'idle'} closes at stop time with the gap',
+        (tester) async {
+          final harness = _Harness(tester, intervalMinutes: 10);
+          await harness.start(tester);
+          final id = harness.attendance.first['id'] as String;
+          await harness.advance(tester, const Duration(minutes: 30));
+          if (paused) {
+            await harness.controller.pause();
+          } else {
+            await harness.advance(tester, const Duration(minutes: 5));
+            harness.engine.emit(TrackingStatus.idle, idleAge: 300);
+          }
+          await harness.advance(tester, Duration(minutes: paused ? 4 : 3));
+          await harness.controller.stop();
+          await harness.flush(tester);
+          final end = paused ? 34 : 38;
+          expect(harness.finalBody(id), {
+            'id': id,
+            'employmentId': 'user',
+            'from': epoch(0),
+            'to': epoch(end),
+            'idleMs': paused ? 0 : 480000,
+            'pausedMs': paused ? 240000 : 0,
+            'note': '',
+            'projectId': null,
+          });
+          expect(harness.attendance.map((body) => body['id']).toSet(), {id});
+          final saved = await row(harness, id);
+          expect(saved.closed, isTrue);
+          expect(saved.status, 'synced');
+          expect(saved.lastTo.toUtc(), DateTime.utc(2026, 12, 3, 10, end));
+        },
+      );
+    }
+
+    testWidgets('gap heartbeats about once a minute while ongoing', (
+      tester,
+    ) async {
+      final harness = _Harness(tester, intervalMinutes: 10);
+      await harness.start(tester);
+      final id = harness.attendance.first['id'] as String;
+      await harness.advance(tester, const Duration(minutes: 30));
+      await harness.controller.pause();
+      await harness.flush(tester);
+      final before = harness.attendance.length;
+      await harness.advance(tester, const Duration(seconds: 59));
+      expect(harness.attendance.length, before);
+      await harness.advance(tester, const Duration(seconds: 1));
+      expect(harness.attendance.length, before + 1);
+      expect(harness.finalBody(id), containsPair('to', epoch(31)));
+      expect(harness.finalBody(id), containsPair('pausedMs', 60000));
+      await harness.advance(tester, const Duration(minutes: 2));
+      expect(harness.attendance.length, before + 3);
+      expect(harness.finalBody(id), containsPair('pausedMs', 180000));
+      await harness.controller.stop();
+    });
+
+    testWidgets('crash during the gap recovers at the last heartbeat', (
+      tester,
+    ) async {
+      final harness = _Harness(tester, intervalMinutes: 10);
+      await harness.start(tester);
+      final id = harness.attendance.first['id'] as String;
+      await harness.advance(tester, const Duration(minutes: 30));
+      await harness.controller.pause();
+      await harness.advance(tester, const Duration(minutes: 3, seconds: 30));
+      final recovered = await harness.container
+          .read(attendanceOutboxWorkerProvider)
+          .recoverInterruptedSections();
+      expect(recovered, 0);
+      final saved = await row(harness, id);
+      expect(saved.closed, isTrue);
+      expect(saved.lastTo.toUtc(), DateTime.utc(2026, 12, 3, 10, 33));
+      expect(saved.pausedMs, 180000);
+      expect(saved.idleMs, 0);
+      expect(saved.status, 'synced');
+      await harness.controller.stop();
+    });
+
+    testWidgets('offline for the whole gap sends the extended section first', (
+      tester,
+    ) async {
+      final harness = _Harness(tester, intervalMinutes: 10);
+      await harness.start(tester);
+      final id = harness.attendance.first['id'] as String;
+      await harness.advance(tester, const Duration(minutes: 30));
+      harness.failAttendance = true;
+      await harness.controller.pause();
+      await harness.advance(tester, const Duration(minutes: 10));
+      await harness.controller.resume();
+      await harness.advance(tester, const Duration(minutes: 1));
+      final stale = await row(harness, id);
+      expect(stale.lastTo.toUtc(), DateTime.utc(2026, 12, 3, 10, 40));
+      expect(stale.status, 'pending');
+      expect(stale.syncedTo?.isBefore(stale.lastTo), isTrue);
+
+      final marker = harness.attendance.length;
+      harness.failAttendance = false;
+      await harness.advance(tester, const Duration(minutes: 6));
+      final sent = harness.attendance.sublist(marker);
+      expect(sent.first['id'], id);
+      expect(sent.first['to'], epoch(40));
+      expect(sent.first['pausedMs'], 600000);
+      final nextIndex = sent.indexWhere((body) => body['id'] != id);
+      expect(nextIndex, isPositive);
+      expect(sent.sublist(nextIndex).every((body) => body['id'] != id), isTrue);
+      expect(sent[nextIndex]['from'], epoch(40));
+      final healed = await row(harness, id);
+      expect(healed.status, 'synced');
+      expect(healed.syncedTo, healed.lastTo);
+    });
+
+    testWidgets('sum(to - from) - (idle + paused) equals the active time', (
+      tester,
+    ) async {
+      final harness = _Harness(tester, intervalMinutes: 10);
+      await harness.start(tester);
+      await harness.advance(tester, const Duration(minutes: 10));
+      await harness.controller.pause();
+      await harness.advance(tester, const Duration(minutes: 5));
+      await harness.controller.resume();
+      await harness.advance(tester, const Duration(minutes: 13));
+      harness.engine.emit(TrackingStatus.idle, idleAge: 180);
+      await harness.advance(tester, const Duration(minutes: 5));
+      harness.engine.emit(TrackingStatus.tracking);
+      await harness.advance(tester, const Duration(minutes: 7));
+      await harness.controller.stop();
+      await harness.flush(tester);
+
+      final ids = harness.attendance.map((body) => body['id']).toSet();
+      final sections = [for (final id in ids) harness.finalBody(id as String)]
+        ..sort((a, b) => (a['from'] as int).compareTo(b['from'] as int));
+      expect(sections, hasLength(3));
+      for (var index = 1; index < sections.length; index++) {
+        expect(sections[index]['from'], sections[index - 1]['to']);
+      }
+      var backendTotal = 0;
+      for (final body in sections) {
+        backendTotal +=
+            ((body['to'] as int) - (body['from'] as int)) * 1000 -
+            (body['idleMs'] as int) -
+            (body['pausedMs'] as int);
+      }
+      // 10 + 10 (15..25) + 7 active minutes; 5 paused and 8 idle excluded.
+      expect(backendTotal, const Duration(minutes: 27).inMilliseconds);
+      expect(sections.map((body) => body['pausedMs']), [300000, 0, 0]);
+      expect(sections.map((body) => body['idleMs']), [0, 480000, 0]);
+    });
   });
 }
