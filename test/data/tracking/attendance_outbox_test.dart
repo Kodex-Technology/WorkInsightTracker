@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -26,6 +28,7 @@ Future<void> saveSection(
   bool closed = true,
   int idleMs = 1200,
   int pausedMs = 800,
+  String? activityJson,
 }) => repository.saveSection(
   sectionId: id,
   userId: _user.id,
@@ -36,6 +39,7 @@ Future<void> saveSection(
   projectId: 'project',
   note: 'task',
   closed: closed,
+  activityJson: activityJson,
 );
 
 void main() {
@@ -52,6 +56,97 @@ void main() {
       loadFiles: false,
     ),
   );
+
+  test(
+    'snapshots survive gaps and in-flight syncs and changes become pending',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      final repo = AttendanceOutboxRepository(db);
+      final start = DateTime.utc(2026, 1, 1);
+      final end = start.add(const Duration(seconds: 10));
+      const first = '[{"appName":"A"}]';
+      const second = '[{"appName":"B"}]';
+      await saveSection(
+        repo,
+        id: 's',
+        startedAt: start,
+        lastTo: end,
+        activityJson: first,
+      );
+      await repo.markSynced('s', end, activityJson: const Value(first));
+      expect((await repo.getSection('s'))!.status, 'synced');
+      await saveSection(
+        repo,
+        id: 's',
+        startedAt: start,
+        lastTo: end,
+        activityJson: second,
+      );
+      expect((await repo.getSection('s'))!.status, 'pending');
+      await repo.markSynced('s', end, activityJson: const Value(first));
+      expect((await repo.getSection('s'))!.status, 'pending');
+      await saveSection(
+        repo,
+        id: 's',
+        startedAt: start,
+        lastTo: end.add(const Duration(seconds: 5)),
+        pausedMs: 5800,
+      );
+      expect((await repo.getSection('s'))!.activityJson, second);
+      await saveSection(
+        repo,
+        id: 's',
+        startedAt: start,
+        lastTo: end.add(const Duration(seconds: 5)),
+        pausedMs: 5800,
+        activityJson: '[]',
+      );
+      expect((await repo.getSection('s'))!.activityJson, '[]');
+      await db.close();
+    },
+  );
+
+  test('4xx retries activity once without it; transient statuses do not', () async {
+    for (final status in [422, 401, 429, 503]) {
+      final db = AppDatabase(NativeDatabase.memory());
+      final repo = AttendanceOutboxRepository(db);
+      final sent = <Map<String, dynamic>>[];
+      final api = TrackerApiController(
+        client: MockClient((request) async {
+          sent.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response('{}', sent.length == 1 ? status : 200);
+        }),
+      );
+      final worker = AttendanceOutboxWorker(
+        repository: repo,
+        api: api,
+        currentUser: () => _user,
+      );
+      final start = DateTime.utc(2026);
+      await saveSection(
+        repo,
+        id: 's',
+        startedAt: start,
+        lastTo: start.add(const Duration(seconds: 20)),
+        activityJson:
+            '[{"appName":"A","appId":"a","windowTitle":null,"durationSec":10}]',
+      );
+      await worker.syncPending();
+      expect(sent.first['activity'], [
+        {'appName': 'A', 'appId': 'a', 'windowTitle': null, 'durationSec': 10},
+      ]);
+      expect(sent.length, status == 422 ? 2 : 1);
+      if (status == 422) {
+        expect(sent.last.containsKey('activity'), isFalse);
+        expect((await repo.getSection('s'))!.status, 'synced');
+      } else {
+        expect((await repo.getSection('s'))!.status, 'pending');
+      }
+      worker.dispose();
+      api.close();
+      await db.close();
+    }
+  });
 
   test('sends sections oldest-first with true bounds and supports repeated upserts', () async {
     final db = AppDatabase(NativeDatabase.memory());
@@ -107,6 +202,115 @@ void main() {
     expect(sent.last['id'], 'section-a');
     expect(sent.last['from'], startA.millisecondsSinceEpoch ~/ 1000);
     expect(sent.last['to'], laterEnd.millisecondsSinceEpoch ~/ 1000);
+    worker.dispose();
+    api.close();
+    await db.close();
+  });
+
+  test('a snapshot changed during the request stays pending', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final repo = AttendanceOutboxRepository(db);
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    final api = TrackerApiController(
+      client: MockClient((_) {
+        started.complete();
+        return response.future;
+      }),
+    );
+    final worker = AttendanceOutboxWorker(
+      repository: repo,
+      api: api,
+      currentUser: () => _user,
+    );
+    final start = DateTime.utc(2026);
+    final end = start.add(const Duration(seconds: 20));
+    const first =
+        '[{"appName":"A","appId":null,"windowTitle":null,"durationSec":10}]';
+    const second =
+        '[{"appName":"B","appId":null,"windowTitle":null,"durationSec":10}]';
+    await saveSection(
+      repo,
+      id: 's',
+      startedAt: start,
+      lastTo: end,
+      activityJson: first,
+    );
+    final sync = worker.syncPending();
+    await started.future;
+    await saveSection(
+      repo,
+      id: 's',
+      startedAt: start,
+      lastTo: end,
+      activityJson: second,
+    );
+    response.complete(http.Response('{}', 200));
+    await sync;
+    expect((await repo.getSection('s'))!.status, 'pending');
+    expect((await repo.getSection('s'))!.activityJson, second);
+    worker.dispose();
+    api.close();
+    await db.close();
+  });
+
+  test(
+    'a stale acknowledgement cannot sync an earlier closing correction',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      final repo = AttendanceOutboxRepository(db);
+      final start = DateTime.utc(2026);
+      final later = start.add(const Duration(seconds: 20));
+      final earlier = start.add(const Duration(seconds: 10));
+      await saveSection(
+        repo,
+        id: 's',
+        startedAt: start,
+        lastTo: later,
+        closed: false,
+        activityJson: '[]',
+      );
+      await saveSection(
+        repo,
+        id: 's',
+        startedAt: start,
+        lastTo: earlier,
+        activityJson: '[]',
+      );
+      await repo.markSynced('s', later, activityJson: const Value('[]'));
+      expect((await repo.getSection('s'))!.status, 'pending');
+      await db.close();
+    },
+  );
+
+  test('pending titles are omitted and merged when policy is off', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final repo = AttendanceOutboxRepository(db);
+    Map<String, dynamic>? sent;
+    final api = TrackerApiController(
+      client: MockClient((request) async {
+        sent = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response('{}', 200);
+      }),
+    );
+    final worker = AttendanceOutboxWorker(
+      repository: repo,
+      api: api,
+      currentUser: () => _user,
+      collectWindowTitles: () async => false,
+    );
+    final start = DateTime.utc(2026);
+    await saveSection(
+      repo,
+      id: 's',
+      startedAt: start,
+      lastTo: start.add(const Duration(seconds: 20)),
+      activityJson: '[{"appName":"A","appId":"a","windowTitle":"one","durationSec":5},{"appName":"A","appId":"a","windowTitle":"two","durationSec":6}]',
+    );
+    await worker.syncPending();
+    expect(sent!['activity'], [
+      {'appName': 'A', 'appId': 'a', 'windowTitle': null, 'durationSec': 11},
+    ]);
     worker.dispose();
     api.close();
     await db.close();

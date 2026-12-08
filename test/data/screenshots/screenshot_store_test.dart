@@ -176,6 +176,9 @@ void main() {
     await database.customStatement(
       'ALTER TABLE screenshots DROP COLUMN section_id',
     );
+    await database.customStatement(
+      'ALTER TABLE app_usage_intervals DROP COLUMN window_title',
+    );
     await database.customStatement('PRAGMA user_version = 7');
     await database.close();
 
@@ -187,7 +190,7 @@ void main() {
     final version = await database
         .customSelect('PRAGMA user_version')
         .getSingle();
-    expect(version.read<int>('user_version'), 9);
+    expect(version.read<int>('user_version'), 10);
     final row = await ScreenshotStore(database).persistCapture(
       sessionId: 'local-segment',
       sectionId: 'backend-section',
@@ -226,6 +229,9 @@ void main() {
       persistImage: false,
     );
     await db.customStatement('DROP TABLE attendance_outbox');
+    await db.customStatement(
+      'ALTER TABLE app_usage_intervals DROP COLUMN window_title',
+    );
     await db.customStatement('PRAGMA user_version = 7');
     await db.close();
     db = AppDatabase(NativeDatabase(file));
@@ -237,7 +243,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      9,
+      10,
     );
   });
 

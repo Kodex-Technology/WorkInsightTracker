@@ -243,7 +243,9 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Collect window titles'),
-              subtitle: const Text('Off by default for privacy'),
+              subtitle: const Text(
+                'Included with attendance only when enabled by your organisation',
+              ),
               value: _draft.collectWindowTitles,
               onChanged: (v) => setState(
                 () => _draft = _draft.copyWith(collectWindowTitles: v),
@@ -295,6 +297,13 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
             _InfoRow(
               'Window titles',
               _draft.collectWindowTitles ? 'Collecting' : 'Not collected',
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Application names and time spent are sent to your organisation '
+              'with attendance. Window titles are included only when your '
+              'organisation enables their collection.',
+              style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 8),
             Text(
