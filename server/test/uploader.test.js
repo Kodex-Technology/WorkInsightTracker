@@ -233,3 +233,112 @@ test('over-limit expiresIn is clamped', async () => {
   });
   assert.equal(result.expiresIn, 300);
 });
+
+function fakeS3(objects) {
+  const sent = [];
+  return {
+    sent,
+    async send(command) {
+      const name = command.constructor.name;
+      const input = command.input;
+      sent.push({ name, input });
+      if (name === 'ListObjectsV2Command') {
+        const keys = objects.filter((k) => k.startsWith(input.Prefix));
+        return { Contents: keys.map((Key) => ({ Key })), IsTruncated: false };
+      }
+      if (name === 'DeleteObjectsCommand') {
+        for (const { Key } of input.Delete.Objects) objects.splice(objects.indexOf(Key), 1);
+        return {};
+      }
+      throw new Error(`unexpected ${name}`);
+    },
+  };
+}
+
+const deleteHeaders = {
+  'content-type': 'application/json',
+  'x-api-key': 'test-key-40-characters-or-longer-for-safety',
+};
+
+test('delete-day removes only that user and date folder', async () => {
+  const objects = [
+    'users/u187/2026-12-08/a.png',
+    'users/u187/2026-12-08/b.png',
+    'users/u187/2026-12-09/c.png',
+    'users/u18/2026-12-08/d.png',
+    'users/u1870/2026-12-08/e.png',
+  ];
+  const s3Client = fakeS3(objects);
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/admin/screenshots/delete-day`, {
+      method: 'POST',
+      headers: deleteHeaders,
+      body: JSON.stringify({ userId: 187, date: '2026-12-08' }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.success, true);
+    assert.equal(body.userId, 'u187');
+    assert.equal(body.deletedCount, 2);
+  }, { s3Client });
+  assert.deepEqual(objects, [
+    'users/u187/2026-12-09/c.png',
+    'users/u18/2026-12-08/d.png',
+    'users/u1870/2026-12-08/e.png',
+  ]);
+});
+
+test('delete-day accepts u-prefixed ids and is idempotent', async () => {
+  const s3Client = fakeS3([]);
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/admin/screenshots/delete-day`, {
+      method: 'POST',
+      headers: deleteHeaders,
+      body: JSON.stringify({ userId: 'u187', date: '2026-12-08' }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).deletedCount, 0);
+  }, { s3Client });
+});
+
+test('delete-day requires the API key and rejects Bearer tokens', async () => {
+  const s3Client = fakeS3(['users/u187/2026-12-08/a.png']);
+  await withServer(async (baseUrl) => {
+    const noKey = await fetch(`${baseUrl}/api/admin/screenshots/delete-day`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ userId: 187, date: '2026-12-08' }),
+    });
+    assert.equal(noKey.status, 401);
+    const bearer = await fetch(`${baseUrl}/api/admin/screenshots/delete-day`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${makeToken('187')}` },
+      body: JSON.stringify({ userId: 187, date: '2026-12-08' }),
+    });
+    assert.equal(bearer.status, 401);
+  }, { s3Client, fetchImpl: phpApiAccepted() });
+  assert.equal(s3Client.sent.length, 0);
+});
+
+test('delete-day validates userId and date', async () => {
+  const s3Client = fakeS3([]);
+  await withServer(async (baseUrl) => {
+    for (const body of [
+      { userId: '../x', date: '2026-12-08' },
+      { userId: '187/..', date: '2026-12-08' },
+      { userId: '', date: '2026-12-08' },
+      { userId: 187, date: '2026-13-40' },
+      { userId: 187, date: '2026-12-8' },
+      { userId: 187 },
+      {},
+    ]) {
+      const response = await fetch(`${baseUrl}/api/admin/screenshots/delete-day`, {
+        method: 'POST',
+        headers: deleteHeaders,
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400, JSON.stringify(body));
+    }
+  }, { s3Client });
+  assert.equal(s3Client.sent.length, 0);
+});
