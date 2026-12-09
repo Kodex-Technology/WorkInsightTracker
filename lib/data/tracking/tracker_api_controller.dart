@@ -42,6 +42,7 @@ class TrackerApiController {
     required int pausedMs,
     String? projectId,
     String? note,
+    List<Map<String, Object?>>? activity,
   }) async {
     if (!AppEnv.enableAttendanceIntegration) {
       throw StateError('Attendance integration is disabled.');
@@ -67,6 +68,7 @@ class TrackerApiController {
       'pausedMs': pausedMs,
       'note': note ?? '',
       'projectId': projectId,
+      if (activity != null && activity.isNotEmpty) 'activity': activity,
     };
     final uri = AppEnv.apiUri('tracker/attendance');
     return _client.post(

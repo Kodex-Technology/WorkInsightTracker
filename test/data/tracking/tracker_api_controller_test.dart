@@ -48,6 +48,46 @@ void main() {
     },
   };
 
+  test('attendance includes activity only when nonempty', () async {
+    final bodies = <Map<String, dynamic>>[];
+    final api = TrackerApiController(
+      client: MockClient((request) async {
+        bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response('{}', 200);
+      }),
+    );
+    final from = DateTime.utc(2026, 1, 1);
+    final to = from.add(const Duration(seconds: 10));
+    const activity = <Map<String, Object?>>[
+      {'appName': 'A', 'appId': 'a', 'windowTitle': null, 'durationSec': 5},
+    ];
+    for (final list in [<Map<String, Object?>>[], activity]) {
+      await api.syncAttendance(
+        user: user,
+        sessionId: 'section',
+        startedAt: from,
+        endedAt: to,
+        idleMs: 100,
+        pausedMs: 200,
+        projectId: 'project',
+        note: 'note',
+        activity: list,
+      );
+    }
+    expect(bodies.first, {
+      'id': 'section',
+      'employmentId': user.id,
+      'from': from.millisecondsSinceEpoch ~/ 1000,
+      'to': to.millisecondsSinceEpoch ~/ 1000,
+      'idleMs': 100,
+      'pausedMs': 200,
+      'projectId': 'project',
+      'note': 'note',
+    });
+    expect(bodies.last, {...bodies.first, 'activity': activity});
+    api.close();
+  });
+
   test('signs, uploads with returned headers, then saves metadata', () async {
     final requests = <http.BaseRequest>[];
     final controller = TrackerApiController(

@@ -18,8 +18,10 @@ class WelcomeScreen extends StatelessWidget {
             final content = _WelcomeContent(theme: theme, wide: wide);
             if (wide) {
               return Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 48, vertical: 40),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 48,
+                  vertical: 40,
+                ),
                 child: content,
               );
             }
@@ -75,9 +77,9 @@ class _WelcomeContent extends StatelessWidget {
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Text(
-            'Premium desktop time tracking with clear activity '
-            'insight, local-first storage, and privacy-respecting '
-            'controls.',
+            'Application names and time spent are sent to your organisation '
+            'with attendance. Window titles are included only when your '
+            'organisation enables their collection.',
             style: theme.textTheme.bodyLarge,
           ),
         ),
@@ -126,11 +128,7 @@ class _WelcomeContent extends StatelessWidget {
     if (!wide) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          copy,
-          const SizedBox(height: 28),
-          panel,
-        ],
+        children: [copy, const SizedBox(height: 28), panel],
       );
     }
 

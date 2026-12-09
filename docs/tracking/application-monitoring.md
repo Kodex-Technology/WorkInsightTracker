@@ -18,6 +18,13 @@
 Window titles can contain secrets (email subjects, filenames). Prefer exclusions
 and clear user disclosure. Default: do not collect titles. macOS reads the focused
 window title through Accessibility only when `collect_window_titles` is true and
-stores it as a `window_title` session event. Permission denial yields no title.
+stores it on the foreground interval and as a `window_title` session event.
+Titles that look like URLs are omitted using conservative pattern matching;
+this can also omit ordinary dotted or URI-like titles and cannot identify every
+possible URL. Permission denial yields no title.
 Windows currently collects application/process identity only and ignores the
 title policy; enabling title collection there requires a future native change.
+
+Attendance sync includes cumulative application names and foreground durations
+for each active section, and permitted window titles when available. Idle and
+paused gaps are excluded.

@@ -135,6 +135,7 @@ class AppUsageIntervals extends Table {
   TextColumn get sessionId => text()();
   TextColumn get appName => text()();
   TextColumn get exeName => text().nullable()();
+  TextColumn get windowTitle => text().nullable()();
   DateTimeColumn get startedAt => dateTime()();
   DateTimeColumn get endedAt => dateTime().nullable()();
 }
@@ -207,6 +208,7 @@ class AttendanceOutbox extends Table {
   IntColumn get pausedMs => integer()();
   TextColumn get projectId => text().nullable()();
   TextColumn get note => text().nullable()();
+  TextColumn get activityJson => text().nullable()();
   BoolColumn get closed => boolean().withDefault(const Constant(false))();
   DateTimeColumn get syncedTo => dateTime().nullable()();
   TextColumn get status => text().withDefault(const Constant('pending'))();
@@ -250,7 +252,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _open());
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -316,6 +318,12 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 9) {
         await m.createTable(attendanceOutbox);
+      }
+      if (from >= 2 && from < 10) {
+        await m.addColumn(appUsageIntervals, appUsageIntervals.windowTitle);
+      }
+      if (from >= 9 && from < 10) {
+        await m.addColumn(attendanceOutbox, attendanceOutbox.activityJson);
       }
     },
   );

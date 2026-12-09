@@ -64,7 +64,10 @@ class _PermissionsScreenState extends ConsumerState<PermissionsScreen> {
                       const SizedBox(height: 8),
                       Text(
                         'WorkInsight Tracker requests only the capabilities needed for '
-                        'authorized tracking. No typed text or clipboard data is collected.',
+                        'authorized tracking. Application names and time spent are sent '
+                        'to your organisation with attendance. Window titles are included '
+                        'only when your organisation enables their collection. '
+                        'No typed text or clipboard data is collected.',
                         style: theme.textTheme.bodyMedium,
                       ),
                       const SizedBox(height: 24),

@@ -166,6 +166,7 @@ class SessionRepository {
     required String sessionId,
     required String appName,
     String? exeName,
+    String? windowTitle,
     required DateTime at,
   }) async {
     await closeOpenAppUsage(sessionId: sessionId, at: at);
@@ -176,6 +177,7 @@ class SessionRepository {
             sessionId: sessionId,
             appName: appName,
             exeName: Value(exeName),
+            windowTitle: Value(windowTitle),
             startedAt: at.toUtc(),
           ),
         );
@@ -268,6 +270,25 @@ class SessionRepository {
           ..where((t) => t.sessionId.equals(sessionId))
           ..orderBy([(t) => OrderingTerm.asc(t.startedAt)]))
         .get();
+  }
+
+  Future<List<AppUsageInterval>> appUsageForUserWindow({
+    required String userId,
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    final usage = _db.appUsageIntervals;
+    final sessions = _db.trackingSessions;
+    final query =
+        _db.select(usage).join([
+          innerJoin(sessions, sessions.id.equalsExp(usage.sessionId)),
+        ])..where(
+          sessions.userId.equals(userId) &
+              usage.startedAt.isSmallerThanValue(end.toUtc()) &
+              (usage.endedAt.isNull() |
+                  usage.endedAt.isBiggerThanValue(start.toUtc())),
+        );
+    return (await query.get()).map((row) => row.readTable(usage)).toList();
   }
 
   /// Productivity + event rollup for one screenshot interval (existing tables only).

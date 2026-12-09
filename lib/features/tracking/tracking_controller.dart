@@ -16,6 +16,7 @@ import 'package:witrack/data/tracking/screenshot_pipeline_log.dart';
 import 'package:witrack/data/settings/settings_repository.dart';
 import 'package:witrack/domain/tracking/session_clock.dart';
 import 'package:witrack/domain/tracking/tracking_section.dart';
+import 'package:witrack/domain/tracking/section_activity.dart';
 import 'package:witrack/domain/tracking/screenshot_delay.dart';
 import 'package:witrack/domain/tracking/tracking_state.dart';
 import 'package:witrack/core/config/feature_catalog.dart';
@@ -171,6 +172,10 @@ class TrackingController extends Notifier<TrackingUiState> {
   final Map<String, DateTime> _uploadRetryAt = {};
   DateTime? _pendingIntervalAt;
   String? _sessionId;
+  String? _currentApp;
+  String? _currentExe;
+  String? _currentWindowTitle;
+  Future<void>? _trackingWrites;
   Map<String, int> _segmentBaseline = const {
     'activeMs': 0,
     'idleMs': 0,
@@ -620,7 +625,31 @@ class TrackingController extends Notifier<TrackingUiState> {
         next.screenshotIntervalMinutes != _settings.screenshotIntervalMinutes;
     _clock.tick(_now());
     _clock.excludeIdleFromActive = next.excludeIdleFromActive;
+    final titlesDisabled =
+        _settings.collectWindowTitles && !next.collectWindowTitles;
     _settings = next;
+    if (titlesDisabled) {
+      _currentWindowTitle = null;
+      if (_sessionId != null && _section != null) {
+        final at = _now();
+        final app = _currentApp ?? 'Unknown';
+        final exe = _currentExe;
+        unawaited(
+          _queueTrackingWrite(() async {
+            final sessionId = _sessionId;
+            if (sessionId == null) return;
+            await ref
+                .read(sessionRepositoryProvider)
+                .openAppUsage(
+                  sessionId: sessionId,
+                  appName: app,
+                  exeName: exe,
+                  at: at,
+                );
+          }),
+        );
+      }
+    }
     state = state.copyWith(screenshotEnabled: next.screenshotEnabled);
     if (_sessionId != null) {
       state = state.copyWith(
@@ -687,7 +716,7 @@ class TrackingController extends Notifier<TrackingUiState> {
     if (_section != null) return;
     // The gap that follows the previous section ends exactly where this one
     // opens, so sections stay contiguous.
-    final gapWrite = _endGap(reason, at);
+    _endGap(reason, at);
     final lastEnd = _lastSectionEndedAt;
     if (lastEnd != null && at.isBefore(lastEnd)) at = lastEnd;
     _clock.tick(at);
@@ -700,6 +729,26 @@ class TrackingController extends Notifier<TrackingUiState> {
       note: state.taskName ?? state.projectName,
     );
     _section = section;
+    if (_sessionId != null) {
+      final app = _currentApp ?? 'Unknown';
+      final exe = _currentExe;
+      final title = _settings.collectWindowTitles ? _currentWindowTitle : null;
+      unawaited(
+        _queueTrackingWrite(() async {
+          final sessionId = _sessionId;
+          if (sessionId == null) return;
+          await ref
+              .read(sessionRepositoryProvider)
+              .openAppUsage(
+                sessionId: sessionId,
+                appName: app,
+                exeName: exe,
+                windowTitle: title,
+                at: at,
+              );
+        }),
+      );
+    }
     _captureSkipStatus = null;
     final utc = at.toUtc();
     final karachi = utc
@@ -711,11 +760,7 @@ class TrackingController extends Notifier<TrackingUiState> {
       'from=${utc.toIso8601String()} fromKarachi=$karachi',
     );
     // Extended section first so the outbox never sees the new one ahead of it.
-    unawaited(
-      gapWrite == null
-          ? _writeAttendanceSection(section, at)
-          : gapWrite.then((_) => _writeAttendanceSection(section, at)),
-    );
+    unawaited(_writeAttendanceSection(section, at));
   }
 
   Future<void>? _closeSection(
@@ -736,6 +781,11 @@ class TrackingController extends Notifier<TrackingUiState> {
       at,
       secondsSinceLastInput: reason == 'idle' ? secondsSinceLastInput : null,
     );
+    var activeEnd = reason == 'idle' && secondsSinceLastInput != null
+        ? at.subtract(Duration(seconds: secondsSinceLastInput))
+        : at;
+    if (activeEnd.isBefore(section.startedAt)) activeEnd = section.startedAt;
+    if (activeEnd.isAfter(end)) activeEnd = end;
     _lastSectionEndedAt = end;
     final durationSeconds =
         end.millisecondsSinceEpoch ~/ 1000 -
@@ -767,7 +817,24 @@ class TrackingController extends Notifier<TrackingUiState> {
     } else {
       _logFinalPayload(section, end, inSection.idleMs, inSection.pausedMs);
     }
-    return _writeAttendanceSection(section, end, closed: true);
+    if (_sessionId != null) {
+      unawaited(
+        _queueTrackingWrite(() async {
+          final sessionId = _sessionId;
+          if (sessionId != null) {
+            await ref
+                .read(sessionRepositoryProvider)
+                .closeOpenAppUsage(sessionId: sessionId, at: activeEnd);
+          }
+        }),
+      );
+    }
+    return _writeAttendanceSection(
+      section,
+      end,
+      closed: true,
+      activityEnd: activeEnd,
+    );
   }
 
   Future<void>? _endGap(String reason, DateTime at) {
@@ -850,20 +917,44 @@ class TrackingController extends Notifier<TrackingUiState> {
     TrackingSection section,
     DateTime to, {
     bool closed = false,
+    DateTime? activityEnd,
   }) {
     final userId = section.userId;
     if (userId == null) return Future<void>.value();
     final totals = _inSectionTotals(section);
     final idleMs = totals.idleMs;
     final pausedMs = totals.pausedMs;
-    return _saveAttendanceSection(
-      section: section,
-      to: to,
-      userId: userId,
-      idleMs: idleMs,
-      pausedMs: pausedMs,
-      closed: closed,
-    );
+    final collectTitles = _settings.collectWindowTitles;
+    final windowEnd = activityEnd ?? to;
+    return _queueTrackingWrite(() async {
+      final intervals = await ref
+          .read(sessionRepositoryProvider)
+          .appUsageForUserWindow(
+            userId: userId,
+            start: section.startedAt,
+            end: windowEnd,
+          );
+      final activity = sectionActivity(
+        intervals: intervals,
+        start: section.startedAt,
+        activeEnd: windowEnd,
+        idleMs: idleMs,
+        pausedMs: pausedMs,
+        collectWindowTitles: collectTitles,
+        onExcess: () => _sectionLog(
+          'warning activity exceeds active time id=${section.id}',
+        ),
+      );
+      await _saveAttendanceSectionNow(
+        section: section,
+        to: to,
+        userId: userId,
+        idleMs: idleMs,
+        pausedMs: pausedMs,
+        closed: closed,
+        activityJson: jsonEncode(activity),
+      );
+    });
   }
 
   Future<void> _saveAttendanceSection({
@@ -873,6 +964,27 @@ class TrackingController extends Notifier<TrackingUiState> {
     required int idleMs,
     required int pausedMs,
     required bool closed,
+    String? activityJson,
+  }) => _queueTrackingWrite(
+    () => _saveAttendanceSectionNow(
+      section: section,
+      to: to,
+      userId: userId,
+      idleMs: idleMs,
+      pausedMs: pausedMs,
+      closed: closed,
+      activityJson: activityJson,
+    ),
+  );
+
+  Future<void> _saveAttendanceSectionNow({
+    required TrackingSection section,
+    required DateTime to,
+    required String userId,
+    required int idleMs,
+    required int pausedMs,
+    required bool closed,
+    String? activityJson,
   }) async {
     try {
       await ref
@@ -887,6 +999,7 @@ class TrackingController extends Notifier<TrackingUiState> {
             projectId: section.projectId,
             note: section.note,
             closed: closed,
+            activityJson: activityJson,
           );
       unawaited(ref.read(attendanceOutboxWorkerProvider).syncPending());
     } catch (error) {
@@ -900,6 +1013,30 @@ class TrackingController extends Notifier<TrackingUiState> {
         );
       }
     }
+  }
+
+  Future<void> _queueTrackingWrite(Future<void> Function() write) {
+    final previous = _trackingWrites;
+    final operation = previous == null
+        ? Future<void>.sync(write)
+        : previous.then((_) => write());
+    late final Future<void> completed;
+    completed = operation
+        .catchError((Object error, StackTrace stack) {
+          _sectionLog(
+            'local tracking write failed errorType=${error.runtimeType}',
+          );
+          if (!_disposed) {
+            state = state.copyWith(
+              errorMessage: 'Tracking data could not be saved locally.',
+            );
+          }
+        })
+        .whenComplete(() {
+          if (identical(_trackingWrites, completed)) _trackingWrites = null;
+        });
+    _trackingWrites = completed;
+    return completed;
   }
 
   Future<void> syncPendingAttendance() async {
@@ -1007,11 +1144,11 @@ class TrackingController extends Notifier<TrackingUiState> {
         state.status != TrackingStatus.error) {
       return;
     }
-    final sessionId = _sessionId;
     final stoppedAt = _now();
     _clock.tick(stoppedAt);
     final attendanceWrite = _closeSection(reason, stoppedAt);
     if (attendanceWrite != null) await attendanceWrite;
+    final sessionId = _sessionId;
     _consoleSummaryTimer?.cancel();
     try {
       await _engine.stop();
@@ -1146,7 +1283,23 @@ class TrackingController extends Notifier<TrackingUiState> {
     return delay;
   }
 
-  Future<void> _startIntervalSegment(DateTime at) async {
+  Future<void> _startIntervalSegment(DateTime at) {
+    final app = _currentApp ?? 'Unknown';
+    final exe = _currentExe;
+    final title = _settings.collectWindowTitles ? _currentWindowTitle : null;
+    final hasSection = _section != null;
+    return _queueTrackingWrite(
+      () => _startIntervalSegmentNow(at, hasSection, app, exe, title),
+    );
+  }
+
+  Future<void> _startIntervalSegmentNow(
+    DateTime at,
+    bool hasSection,
+    String app,
+    String? exe,
+    String? title,
+  ) async {
     final user = ref.read(authControllerProvider).user;
     final previous = _sessionId;
     if (user == null || previous == null) return;
@@ -1186,13 +1339,17 @@ class TrackingController extends Notifier<TrackingUiState> {
     _idleBuckets = 0;
     _totalBuckets = 0;
     _productivityWindowStart = at.toUtc();
-    await ref
-        .read(sessionRepositoryProvider)
-        .openAppUsage(
-          sessionId: nextId,
-          appName: state.currentApp ?? 'Unknown',
-          at: at,
-        );
+    if (hasSection) {
+      await ref
+          .read(sessionRepositoryProvider)
+          .openAppUsage(
+            sessionId: nextId,
+            appName: app,
+            exeName: exe,
+            windowTitle: title,
+            at: at,
+          );
+    }
     if (state.status == TrackingStatus.idle) {
       await ref
           .read(sessionRepositoryProvider)
@@ -1732,29 +1889,45 @@ class TrackingController extends Notifier<TrackingUiState> {
 
   void _onApp(ForegroundAppEvent event) {
     if (_sessionId == null) return;
-    if (_settings.collectWindowTitles &&
-        event.windowTitle?.isNotEmpty == true) {
+    final title = _settings.collectWindowTitles
+        ? safeWindowTitle(event.windowTitle)
+        : null;
+    _currentApp = event.appName;
+    _currentExe = event.exeName;
+    _currentWindowTitle = title;
+    if (title != null) {
       unawaited(
         ref
             .read(sessionRepositoryProvider)
             .addEvent(
               sessionId: _sessionId!,
               type: 'window_title',
-              payload: event.windowTitle!,
+              payload: title,
             ),
       );
     }
     state = state.copyWith(currentApp: event.appName);
-    unawaited(
-      ref
-          .read(sessionRepositoryProvider)
-          .openAppUsage(
-            sessionId: _sessionId!,
-            appName: event.appName,
-            exeName: event.exeName,
-            at: event.at,
-          ),
-    );
+    final section = _section;
+    if (section != null) {
+      final at = event.at.isBefore(section.startedAt)
+          ? section.startedAt
+          : event.at;
+      unawaited(
+        _queueTrackingWrite(() async {
+          final sessionId = _sessionId;
+          if (sessionId == null) return;
+          await ref
+              .read(sessionRepositoryProvider)
+              .openAppUsage(
+                sessionId: sessionId,
+                appName: event.appName,
+                exeName: event.exeName,
+                windowTitle: title,
+                at: at,
+              );
+        }),
+      );
+    }
     unawaited(
       ref
           .read(sessionRepositoryProvider)

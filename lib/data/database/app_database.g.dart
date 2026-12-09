@@ -4866,6 +4866,17 @@ class $AppUsageIntervalsTable extends AppUsageIntervals
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _windowTitleMeta = const VerificationMeta(
+    'windowTitle',
+  );
+  @override
+  late final GeneratedColumn<String> windowTitle = GeneratedColumn<String>(
+    'window_title',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _startedAtMeta = const VerificationMeta(
     'startedAt',
   );
@@ -4894,6 +4905,7 @@ class $AppUsageIntervalsTable extends AppUsageIntervals
     sessionId,
     appName,
     exeName,
+    windowTitle,
     startedAt,
     endedAt,
   ];
@@ -4932,6 +4944,15 @@ class $AppUsageIntervalsTable extends AppUsageIntervals
       context.handle(
         _exeNameMeta,
         exeName.isAcceptableOrUnknown(data['exe_name']!, _exeNameMeta),
+      );
+    }
+    if (data.containsKey('window_title')) {
+      context.handle(
+        _windowTitleMeta,
+        windowTitle.isAcceptableOrUnknown(
+          data['window_title']!,
+          _windowTitleMeta,
+        ),
       );
     }
     if (data.containsKey('started_at')) {
@@ -4973,6 +4994,10 @@ class $AppUsageIntervalsTable extends AppUsageIntervals
         DriftSqlType.string,
         data['${effectivePrefix}exe_name'],
       ),
+      windowTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}window_title'],
+      ),
       startedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}started_at'],
@@ -4996,6 +5021,7 @@ class AppUsageInterval extends DataClass
   final String sessionId;
   final String appName;
   final String? exeName;
+  final String? windowTitle;
   final DateTime startedAt;
   final DateTime? endedAt;
   const AppUsageInterval({
@@ -5003,6 +5029,7 @@ class AppUsageInterval extends DataClass
     required this.sessionId,
     required this.appName,
     this.exeName,
+    this.windowTitle,
     required this.startedAt,
     this.endedAt,
   });
@@ -5014,6 +5041,9 @@ class AppUsageInterval extends DataClass
     map['app_name'] = Variable<String>(appName);
     if (!nullToAbsent || exeName != null) {
       map['exe_name'] = Variable<String>(exeName);
+    }
+    if (!nullToAbsent || windowTitle != null) {
+      map['window_title'] = Variable<String>(windowTitle);
     }
     map['started_at'] = Variable<DateTime>(startedAt);
     if (!nullToAbsent || endedAt != null) {
@@ -5030,6 +5060,9 @@ class AppUsageInterval extends DataClass
       exeName: exeName == null && nullToAbsent
           ? const Value.absent()
           : Value(exeName),
+      windowTitle: windowTitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(windowTitle),
       startedAt: Value(startedAt),
       endedAt: endedAt == null && nullToAbsent
           ? const Value.absent()
@@ -5047,6 +5080,7 @@ class AppUsageInterval extends DataClass
       sessionId: serializer.fromJson<String>(json['sessionId']),
       appName: serializer.fromJson<String>(json['appName']),
       exeName: serializer.fromJson<String?>(json['exeName']),
+      windowTitle: serializer.fromJson<String?>(json['windowTitle']),
       startedAt: serializer.fromJson<DateTime>(json['startedAt']),
       endedAt: serializer.fromJson<DateTime?>(json['endedAt']),
     );
@@ -5059,6 +5093,7 @@ class AppUsageInterval extends DataClass
       'sessionId': serializer.toJson<String>(sessionId),
       'appName': serializer.toJson<String>(appName),
       'exeName': serializer.toJson<String?>(exeName),
+      'windowTitle': serializer.toJson<String?>(windowTitle),
       'startedAt': serializer.toJson<DateTime>(startedAt),
       'endedAt': serializer.toJson<DateTime?>(endedAt),
     };
@@ -5069,6 +5104,7 @@ class AppUsageInterval extends DataClass
     String? sessionId,
     String? appName,
     Value<String?> exeName = const Value.absent(),
+    Value<String?> windowTitle = const Value.absent(),
     DateTime? startedAt,
     Value<DateTime?> endedAt = const Value.absent(),
   }) => AppUsageInterval(
@@ -5076,6 +5112,7 @@ class AppUsageInterval extends DataClass
     sessionId: sessionId ?? this.sessionId,
     appName: appName ?? this.appName,
     exeName: exeName.present ? exeName.value : this.exeName,
+    windowTitle: windowTitle.present ? windowTitle.value : this.windowTitle,
     startedAt: startedAt ?? this.startedAt,
     endedAt: endedAt.present ? endedAt.value : this.endedAt,
   );
@@ -5085,6 +5122,9 @@ class AppUsageInterval extends DataClass
       sessionId: data.sessionId.present ? data.sessionId.value : this.sessionId,
       appName: data.appName.present ? data.appName.value : this.appName,
       exeName: data.exeName.present ? data.exeName.value : this.exeName,
+      windowTitle: data.windowTitle.present
+          ? data.windowTitle.value
+          : this.windowTitle,
       startedAt: data.startedAt.present ? data.startedAt.value : this.startedAt,
       endedAt: data.endedAt.present ? data.endedAt.value : this.endedAt,
     );
@@ -5097,6 +5137,7 @@ class AppUsageInterval extends DataClass
           ..write('sessionId: $sessionId, ')
           ..write('appName: $appName, ')
           ..write('exeName: $exeName, ')
+          ..write('windowTitle: $windowTitle, ')
           ..write('startedAt: $startedAt, ')
           ..write('endedAt: $endedAt')
           ..write(')'))
@@ -5104,8 +5145,15 @@ class AppUsageInterval extends DataClass
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, sessionId, appName, exeName, startedAt, endedAt);
+  int get hashCode => Object.hash(
+    id,
+    sessionId,
+    appName,
+    exeName,
+    windowTitle,
+    startedAt,
+    endedAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -5114,6 +5162,7 @@ class AppUsageInterval extends DataClass
           other.sessionId == this.sessionId &&
           other.appName == this.appName &&
           other.exeName == this.exeName &&
+          other.windowTitle == this.windowTitle &&
           other.startedAt == this.startedAt &&
           other.endedAt == this.endedAt);
 }
@@ -5123,6 +5172,7 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
   final Value<String> sessionId;
   final Value<String> appName;
   final Value<String?> exeName;
+  final Value<String?> windowTitle;
   final Value<DateTime> startedAt;
   final Value<DateTime?> endedAt;
   const AppUsageIntervalsCompanion({
@@ -5130,6 +5180,7 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
     this.sessionId = const Value.absent(),
     this.appName = const Value.absent(),
     this.exeName = const Value.absent(),
+    this.windowTitle = const Value.absent(),
     this.startedAt = const Value.absent(),
     this.endedAt = const Value.absent(),
   });
@@ -5138,6 +5189,7 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
     required String sessionId,
     required String appName,
     this.exeName = const Value.absent(),
+    this.windowTitle = const Value.absent(),
     required DateTime startedAt,
     this.endedAt = const Value.absent(),
   }) : sessionId = Value(sessionId),
@@ -5148,6 +5200,7 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
     Expression<String>? sessionId,
     Expression<String>? appName,
     Expression<String>? exeName,
+    Expression<String>? windowTitle,
     Expression<DateTime>? startedAt,
     Expression<DateTime>? endedAt,
   }) {
@@ -5156,6 +5209,7 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
       if (sessionId != null) 'session_id': sessionId,
       if (appName != null) 'app_name': appName,
       if (exeName != null) 'exe_name': exeName,
+      if (windowTitle != null) 'window_title': windowTitle,
       if (startedAt != null) 'started_at': startedAt,
       if (endedAt != null) 'ended_at': endedAt,
     });
@@ -5166,6 +5220,7 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
     Value<String>? sessionId,
     Value<String>? appName,
     Value<String?>? exeName,
+    Value<String?>? windowTitle,
     Value<DateTime>? startedAt,
     Value<DateTime?>? endedAt,
   }) {
@@ -5174,6 +5229,7 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
       sessionId: sessionId ?? this.sessionId,
       appName: appName ?? this.appName,
       exeName: exeName ?? this.exeName,
+      windowTitle: windowTitle ?? this.windowTitle,
       startedAt: startedAt ?? this.startedAt,
       endedAt: endedAt ?? this.endedAt,
     );
@@ -5194,6 +5250,9 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
     if (exeName.present) {
       map['exe_name'] = Variable<String>(exeName.value);
     }
+    if (windowTitle.present) {
+      map['window_title'] = Variable<String>(windowTitle.value);
+    }
     if (startedAt.present) {
       map['started_at'] = Variable<DateTime>(startedAt.value);
     }
@@ -5210,6 +5269,7 @@ class AppUsageIntervalsCompanion extends UpdateCompanion<AppUsageInterval> {
           ..write('sessionId: $sessionId, ')
           ..write('appName: $appName, ')
           ..write('exeName: $exeName, ')
+          ..write('windowTitle: $windowTitle, ')
           ..write('startedAt: $startedAt, ')
           ..write('endedAt: $endedAt')
           ..write(')'))
@@ -7269,6 +7329,17 @@ class $AttendanceOutboxTable extends AttendanceOutbox
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _activityJsonMeta = const VerificationMeta(
+    'activityJson',
+  );
+  @override
+  late final GeneratedColumn<String> activityJson = GeneratedColumn<String>(
+    'activity_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _closedMeta = const VerificationMeta('closed');
   @override
   late final GeneratedColumn<bool> closed = GeneratedColumn<bool>(
@@ -7347,6 +7418,7 @@ class $AttendanceOutboxTable extends AttendanceOutbox
     pausedMs,
     projectId,
     note,
+    activityJson,
     closed,
     syncedTo,
     status,
@@ -7424,6 +7496,15 @@ class $AttendanceOutboxTable extends AttendanceOutbox
       context.handle(
         _noteMeta,
         note.isAcceptableOrUnknown(data['note']!, _noteMeta),
+      );
+    }
+    if (data.containsKey('activity_json')) {
+      context.handle(
+        _activityJsonMeta,
+        activityJson.isAcceptableOrUnknown(
+          data['activity_json']!,
+          _activityJsonMeta,
+        ),
       );
     }
     if (data.containsKey('closed')) {
@@ -7505,6 +7586,10 @@ class $AttendanceOutboxTable extends AttendanceOutbox
         DriftSqlType.string,
         data['${effectivePrefix}note'],
       ),
+      activityJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}activity_json'],
+      ),
       closed: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}closed'],
@@ -7548,6 +7633,7 @@ class AttendanceOutboxData extends DataClass
   final int pausedMs;
   final String? projectId;
   final String? note;
+  final String? activityJson;
   final bool closed;
   final DateTime? syncedTo;
   final String status;
@@ -7563,6 +7649,7 @@ class AttendanceOutboxData extends DataClass
     required this.pausedMs,
     this.projectId,
     this.note,
+    this.activityJson,
     required this.closed,
     this.syncedTo,
     required this.status,
@@ -7584,6 +7671,9 @@ class AttendanceOutboxData extends DataClass
     }
     if (!nullToAbsent || note != null) {
       map['note'] = Variable<String>(note);
+    }
+    if (!nullToAbsent || activityJson != null) {
+      map['activity_json'] = Variable<String>(activityJson);
     }
     map['closed'] = Variable<bool>(closed);
     if (!nullToAbsent || syncedTo != null) {
@@ -7610,6 +7700,9 @@ class AttendanceOutboxData extends DataClass
           ? const Value.absent()
           : Value(projectId),
       note: note == null && nullToAbsent ? const Value.absent() : Value(note),
+      activityJson: activityJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(activityJson),
       closed: Value(closed),
       syncedTo: syncedTo == null && nullToAbsent
           ? const Value.absent()
@@ -7637,6 +7730,7 @@ class AttendanceOutboxData extends DataClass
       pausedMs: serializer.fromJson<int>(json['pausedMs']),
       projectId: serializer.fromJson<String?>(json['projectId']),
       note: serializer.fromJson<String?>(json['note']),
+      activityJson: serializer.fromJson<String?>(json['activityJson']),
       closed: serializer.fromJson<bool>(json['closed']),
       syncedTo: serializer.fromJson<DateTime?>(json['syncedTo']),
       status: serializer.fromJson<String>(json['status']),
@@ -7657,6 +7751,7 @@ class AttendanceOutboxData extends DataClass
       'pausedMs': serializer.toJson<int>(pausedMs),
       'projectId': serializer.toJson<String?>(projectId),
       'note': serializer.toJson<String?>(note),
+      'activityJson': serializer.toJson<String?>(activityJson),
       'closed': serializer.toJson<bool>(closed),
       'syncedTo': serializer.toJson<DateTime?>(syncedTo),
       'status': serializer.toJson<String>(status),
@@ -7675,6 +7770,7 @@ class AttendanceOutboxData extends DataClass
     int? pausedMs,
     Value<String?> projectId = const Value.absent(),
     Value<String?> note = const Value.absent(),
+    Value<String?> activityJson = const Value.absent(),
     bool? closed,
     Value<DateTime?> syncedTo = const Value.absent(),
     String? status,
@@ -7690,6 +7786,7 @@ class AttendanceOutboxData extends DataClass
     pausedMs: pausedMs ?? this.pausedMs,
     projectId: projectId.present ? projectId.value : this.projectId,
     note: note.present ? note.value : this.note,
+    activityJson: activityJson.present ? activityJson.value : this.activityJson,
     closed: closed ?? this.closed,
     syncedTo: syncedTo.present ? syncedTo.value : this.syncedTo,
     status: status ?? this.status,
@@ -7707,6 +7804,9 @@ class AttendanceOutboxData extends DataClass
       pausedMs: data.pausedMs.present ? data.pausedMs.value : this.pausedMs,
       projectId: data.projectId.present ? data.projectId.value : this.projectId,
       note: data.note.present ? data.note.value : this.note,
+      activityJson: data.activityJson.present
+          ? data.activityJson.value
+          : this.activityJson,
       closed: data.closed.present ? data.closed.value : this.closed,
       syncedTo: data.syncedTo.present ? data.syncedTo.value : this.syncedTo,
       status: data.status.present ? data.status.value : this.status,
@@ -7727,6 +7827,7 @@ class AttendanceOutboxData extends DataClass
           ..write('pausedMs: $pausedMs, ')
           ..write('projectId: $projectId, ')
           ..write('note: $note, ')
+          ..write('activityJson: $activityJson, ')
           ..write('closed: $closed, ')
           ..write('syncedTo: $syncedTo, ')
           ..write('status: $status, ')
@@ -7747,6 +7848,7 @@ class AttendanceOutboxData extends DataClass
     pausedMs,
     projectId,
     note,
+    activityJson,
     closed,
     syncedTo,
     status,
@@ -7766,6 +7868,7 @@ class AttendanceOutboxData extends DataClass
           other.pausedMs == this.pausedMs &&
           other.projectId == this.projectId &&
           other.note == this.note &&
+          other.activityJson == this.activityJson &&
           other.closed == this.closed &&
           other.syncedTo == this.syncedTo &&
           other.status == this.status &&
@@ -7783,6 +7886,7 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
   final Value<int> pausedMs;
   final Value<String?> projectId;
   final Value<String?> note;
+  final Value<String?> activityJson;
   final Value<bool> closed;
   final Value<DateTime?> syncedTo;
   final Value<String> status;
@@ -7799,6 +7903,7 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
     this.pausedMs = const Value.absent(),
     this.projectId = const Value.absent(),
     this.note = const Value.absent(),
+    this.activityJson = const Value.absent(),
     this.closed = const Value.absent(),
     this.syncedTo = const Value.absent(),
     this.status = const Value.absent(),
@@ -7816,6 +7921,7 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
     required int pausedMs,
     this.projectId = const Value.absent(),
     this.note = const Value.absent(),
+    this.activityJson = const Value.absent(),
     this.closed = const Value.absent(),
     this.syncedTo = const Value.absent(),
     this.status = const Value.absent(),
@@ -7839,6 +7945,7 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
     Expression<int>? pausedMs,
     Expression<String>? projectId,
     Expression<String>? note,
+    Expression<String>? activityJson,
     Expression<bool>? closed,
     Expression<DateTime>? syncedTo,
     Expression<String>? status,
@@ -7856,6 +7963,7 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
       if (pausedMs != null) 'paused_ms': pausedMs,
       if (projectId != null) 'project_id': projectId,
       if (note != null) 'note': note,
+      if (activityJson != null) 'activity_json': activityJson,
       if (closed != null) 'closed': closed,
       if (syncedTo != null) 'synced_to': syncedTo,
       if (status != null) 'status': status,
@@ -7875,6 +7983,7 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
     Value<int>? pausedMs,
     Value<String?>? projectId,
     Value<String?>? note,
+    Value<String?>? activityJson,
     Value<bool>? closed,
     Value<DateTime?>? syncedTo,
     Value<String>? status,
@@ -7892,6 +8001,7 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
       pausedMs: pausedMs ?? this.pausedMs,
       projectId: projectId ?? this.projectId,
       note: note ?? this.note,
+      activityJson: activityJson ?? this.activityJson,
       closed: closed ?? this.closed,
       syncedTo: syncedTo ?? this.syncedTo,
       status: status ?? this.status,
@@ -7929,6 +8039,9 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
     if (note.present) {
       map['note'] = Variable<String>(note.value);
     }
+    if (activityJson.present) {
+      map['activity_json'] = Variable<String>(activityJson.value);
+    }
     if (closed.present) {
       map['closed'] = Variable<bool>(closed.value);
     }
@@ -7964,6 +8077,7 @@ class AttendanceOutboxCompanion extends UpdateCompanion<AttendanceOutboxData> {
           ..write('pausedMs: $pausedMs, ')
           ..write('projectId: $projectId, ')
           ..write('note: $note, ')
+          ..write('activityJson: $activityJson, ')
           ..write('closed: $closed, ')
           ..write('syncedTo: $syncedTo, ')
           ..write('status: $status, ')
@@ -10779,6 +10893,7 @@ typedef $$AppUsageIntervalsTableCreateCompanionBuilder =
       required String sessionId,
       required String appName,
       Value<String?> exeName,
+      Value<String?> windowTitle,
       required DateTime startedAt,
       Value<DateTime?> endedAt,
     });
@@ -10788,6 +10903,7 @@ typedef $$AppUsageIntervalsTableUpdateCompanionBuilder =
       Value<String> sessionId,
       Value<String> appName,
       Value<String?> exeName,
+      Value<String?> windowTitle,
       Value<DateTime> startedAt,
       Value<DateTime?> endedAt,
     });
@@ -10818,6 +10934,11 @@ class $$AppUsageIntervalsTableFilterComposer
 
   ColumnFilters<String> get exeName => $composableBuilder(
     column: $table.exeName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get windowTitle => $composableBuilder(
+    column: $table.windowTitle,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10861,6 +10982,11 @@ class $$AppUsageIntervalsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get windowTitle => $composableBuilder(
+    column: $table.windowTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get startedAt => $composableBuilder(
     column: $table.startedAt,
     builder: (column) => ColumnOrderings(column),
@@ -10892,6 +11018,11 @@ class $$AppUsageIntervalsTableAnnotationComposer
 
   GeneratedColumn<String> get exeName =>
       $composableBuilder(column: $table.exeName, builder: (column) => column);
+
+  GeneratedColumn<String> get windowTitle => $composableBuilder(
+    column: $table.windowTitle,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<DateTime> get startedAt =>
       $composableBuilder(column: $table.startedAt, builder: (column) => column);
@@ -10944,6 +11075,7 @@ class $$AppUsageIntervalsTableTableManager
                 Value<String> sessionId = const Value.absent(),
                 Value<String> appName = const Value.absent(),
                 Value<String?> exeName = const Value.absent(),
+                Value<String?> windowTitle = const Value.absent(),
                 Value<DateTime> startedAt = const Value.absent(),
                 Value<DateTime?> endedAt = const Value.absent(),
               }) => AppUsageIntervalsCompanion(
@@ -10951,6 +11083,7 @@ class $$AppUsageIntervalsTableTableManager
                 sessionId: sessionId,
                 appName: appName,
                 exeName: exeName,
+                windowTitle: windowTitle,
                 startedAt: startedAt,
                 endedAt: endedAt,
               ),
@@ -10960,6 +11093,7 @@ class $$AppUsageIntervalsTableTableManager
                 required String sessionId,
                 required String appName,
                 Value<String?> exeName = const Value.absent(),
+                Value<String?> windowTitle = const Value.absent(),
                 required DateTime startedAt,
                 Value<DateTime?> endedAt = const Value.absent(),
               }) => AppUsageIntervalsCompanion.insert(
@@ -10967,6 +11101,7 @@ class $$AppUsageIntervalsTableTableManager
                 sessionId: sessionId,
                 appName: appName,
                 exeName: exeName,
+                windowTitle: windowTitle,
                 startedAt: startedAt,
                 endedAt: endedAt,
               ),
@@ -12019,6 +12154,7 @@ typedef $$AttendanceOutboxTableCreateCompanionBuilder =
       required int pausedMs,
       Value<String?> projectId,
       Value<String?> note,
+      Value<String?> activityJson,
       Value<bool> closed,
       Value<DateTime?> syncedTo,
       Value<String> status,
@@ -12037,6 +12173,7 @@ typedef $$AttendanceOutboxTableUpdateCompanionBuilder =
       Value<int> pausedMs,
       Value<String?> projectId,
       Value<String?> note,
+      Value<String?> activityJson,
       Value<bool> closed,
       Value<DateTime?> syncedTo,
       Value<String> status,
@@ -12092,6 +12229,11 @@ class $$AttendanceOutboxTableFilterComposer
 
   ColumnFilters<String> get note => $composableBuilder(
     column: $table.note,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get activityJson => $composableBuilder(
+    column: $table.activityJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -12175,6 +12317,11 @@ class $$AttendanceOutboxTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get activityJson => $composableBuilder(
+    column: $table.activityJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get closed => $composableBuilder(
     column: $table.closed,
     builder: (column) => ColumnOrderings(column),
@@ -12238,6 +12385,11 @@ class $$AttendanceOutboxTableAnnotationComposer
 
   GeneratedColumn<String> get note =>
       $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<String> get activityJson => $composableBuilder(
+    column: $table.activityJson,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<bool> get closed =>
       $composableBuilder(column: $table.closed, builder: (column) => column);
@@ -12303,6 +12455,7 @@ class $$AttendanceOutboxTableTableManager
                 Value<int> pausedMs = const Value.absent(),
                 Value<String?> projectId = const Value.absent(),
                 Value<String?> note = const Value.absent(),
+                Value<String?> activityJson = const Value.absent(),
                 Value<bool> closed = const Value.absent(),
                 Value<DateTime?> syncedTo = const Value.absent(),
                 Value<String> status = const Value.absent(),
@@ -12319,6 +12472,7 @@ class $$AttendanceOutboxTableTableManager
                 pausedMs: pausedMs,
                 projectId: projectId,
                 note: note,
+                activityJson: activityJson,
                 closed: closed,
                 syncedTo: syncedTo,
                 status: status,
@@ -12337,6 +12491,7 @@ class $$AttendanceOutboxTableTableManager
                 required int pausedMs,
                 Value<String?> projectId = const Value.absent(),
                 Value<String?> note = const Value.absent(),
+                Value<String?> activityJson = const Value.absent(),
                 Value<bool> closed = const Value.absent(),
                 Value<DateTime?> syncedTo = const Value.absent(),
                 Value<String> status = const Value.absent(),
@@ -12353,6 +12508,7 @@ class $$AttendanceOutboxTableTableManager
                 pausedMs: pausedMs,
                 projectId: projectId,
                 note: note,
+                activityJson: activityJson,
                 closed: closed,
                 syncedTo: syncedTo,
                 status: status,

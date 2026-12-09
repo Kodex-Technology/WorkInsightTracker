@@ -16,17 +16,24 @@ class AttendanceOutboxRepository {
     required String? projectId,
     required String? note,
     required bool closed,
-  }) async {
+    String? activityJson,
+  }) => _db.transaction(() async {
     final old = await getSection(sectionId);
+    final snapshot = activityJson ?? old?.activityJson;
     final closedEarlierThanLastUpdate =
         closed && old != null && lastTo.isBefore(old.lastTo);
     final syncedTo = closedEarlierThanLastUpdate ? null : old?.syncedTo;
     // A gap can raise idle / paused without moving `to` (same second).
     final totalsChanged =
         old != null && (old.idleMs != idleMs || old.pausedMs != pausedMs);
+    final activityChanged = old != null && old.activityJson != snapshot;
     final status = old?.status == 'rejected'
         ? 'rejected'
-        : !totalsChanged && syncedTo != null && !syncedTo.isBefore(lastTo)
+        : !totalsChanged &&
+              !activityChanged &&
+              old?.status != 'pending' &&
+              syncedTo != null &&
+              !syncedTo.isBefore(lastTo)
         ? 'synced'
         : 'pending';
     await _db
@@ -41,6 +48,7 @@ class AttendanceOutboxRepository {
             pausedMs: pausedMs,
             projectId: Value(projectId),
             note: Value(note),
+            activityJson: Value(snapshot),
             closed: Value(closed),
             syncedTo: Value(syncedTo),
             status: Value(status),
@@ -49,7 +57,7 @@ class AttendanceOutboxRepository {
             updatedAt: DateTime.now().toUtc(),
           ),
         );
-  }
+  });
 
   Future<AttendanceOutboxData?> getSection(String sectionId) => (_db.select(
     _db.attendanceOutbox,
@@ -95,12 +103,15 @@ class AttendanceOutboxRepository {
     DateTime sentTo, {
     int? idleMs,
     int? pausedMs,
-  }) async {
+    Value<String?> activityJson = const Value.absent(),
+  }) => _db.transaction(() async {
     final row = await getSection(sectionId);
     if (row == null) return;
     final totalsChanged =
         (idleMs != null && idleMs != row.idleMs) ||
-        (pausedMs != null && pausedMs != row.pausedMs);
+        (pausedMs != null && pausedMs != row.pausedMs) ||
+        (activityJson.present && activityJson.value != row.activityJson) ||
+        (row.closed && sentTo.isAfter(row.lastTo));
     final syncedTo = row.syncedTo == null || row.syncedTo!.isBefore(sentTo)
         ? sentTo
         : row.syncedTo!;
@@ -116,7 +127,7 @@ class AttendanceOutboxRepository {
         updatedAt: Value(DateTime.now().toUtc()),
       ),
     );
-  }
+  });
 
   Future<void> recordFailure(String sectionId, String error) async {
     await (_db.update(

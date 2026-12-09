@@ -56,6 +56,8 @@ final attendanceOutboxWorkerProvider = Provider<AttendanceOutboxWorker>((ref) {
     repository: ref.watch(attendanceOutboxRepositoryProvider),
     api: ref.watch(trackerApiControllerProvider),
     currentUser: () => ref.read(authControllerProvider).user,
+    collectWindowTitles: () async =>
+        (await ref.read(settingsRepositoryProvider).load()).collectWindowTitles,
   );
   ref.onDispose(worker.dispose);
   return worker;

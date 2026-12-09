@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart';
 import 'package:http/http.dart' as http;
 import 'package:witrack/core/config/app_env.dart';
 import 'package:witrack/data/auth/auth_models.dart';
@@ -12,11 +14,13 @@ class AttendanceOutboxWorker {
     required this._repository,
     required this._api,
     required this._currentUser,
+    this.collectWindowTitles,
   });
 
   final AttendanceOutboxRepository _repository;
   final TrackerApiController _api;
   final AuthUser? Function() _currentUser;
+  final Future<bool> Function()? collectWindowTitles;
   Future<void>? _running;
   Timer? _retryTimer;
   int _failures = 0;
@@ -106,9 +110,44 @@ class AttendanceOutboxWorker {
     for (final section in pending) {
       if (_disposed || _pausedForAuth) return;
       await _repository.recordAttempt(section.sectionId);
-      late final http.Response response;
-      try {
-        response = await _api
+      final json = section.activityJson;
+      var activity = json == null
+          ? <Map<String, Object?>>[]
+          : (jsonDecode(json) as List)
+                .map((item) => Map<String, Object?>.from(item as Map))
+                .toList();
+      final titles = await collectWindowTitles?.call() ?? false;
+      if (!titles) {
+        final merged = <(String, String?), int>{};
+        for (final item in activity) {
+          final key = (item['appName'] as String, item['appId'] as String?);
+          merged[key] = (merged[key] ?? 0) + (item['durationSec'] as int);
+        }
+        activity =
+            [
+              for (final item in merged.entries)
+                {
+                  'appName': item.key.$1,
+                  'appId': item.key.$2,
+                  'windowTitle': null,
+                  'durationSec': item.value,
+                },
+            ]..sort(
+              (a, b) =>
+                  (b['durationSec'] as int).compareTo(a['durationSec'] as int),
+            );
+      }
+      Future<http.Response> send(List<Map<String, Object?>> items) {
+        final total = items.fold<int>(
+          0,
+          (sum, item) => sum + (item['durationSec'] as int),
+        );
+        // ignore: avoid_print
+        print(
+          '[witrack.activity] section=${section.sectionId} '
+          'entries=${items.length} totalSec=$total titles=${titles ? 'on' : 'off'}',
+        );
+        return _api
             .syncAttendance(
               user: user,
               sessionId: section.sectionId,
@@ -118,8 +157,26 @@ class AttendanceOutboxWorker {
               pausedMs: section.pausedMs,
               projectId: section.projectId,
               note: section.note,
+              activity: items,
             )
             .timeout(const Duration(seconds: 10));
+      }
+
+      late http.Response response;
+      try {
+        response = await send(activity);
+        final status = response.statusCode;
+        if (activity.isNotEmpty &&
+            status >= 400 &&
+            status < 500 &&
+            status != 401 &&
+            status != 429) {
+          // ignore: avoid_print
+          print(
+            '[witrack.outbox] retry_without_activity id=${section.sectionId}',
+          );
+          response = await send(const []);
+        }
       } on TimeoutException {
         await _retry(section.sectionId, 'timeout');
         return;
@@ -141,6 +198,7 @@ class AttendanceOutboxWorker {
           section.lastTo,
           idleMs: section.idleMs,
           pausedMs: section.pausedMs,
+          activityJson: Value(section.activityJson),
         );
         _failures = 0;
         _log(
@@ -160,7 +218,9 @@ class AttendanceOutboxWorker {
         return;
       }
       if (status >= 400 && status < 500) {
-        final body = _redact(response.body, user.token);
+        final body = activity.isNotEmpty
+            ? '[response omitted]'
+            : _redact(response.body, user.token);
         await _repository.markRejected(section.sectionId, 'http_$status $body');
         _log('rejected id=${section.sectionId} status=$status response=$body');
         continue;

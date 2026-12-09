@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
+import {
+  S3Client,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  DeleteObjectsCommand,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 let s3ClientInstance = null;
@@ -106,4 +111,41 @@ export async function generateScreenshotDownloadUrl({ objectKey, expiresIn = 600
     new GetObjectCommand({ Bucket: bucket, Key: objectKey }),
     { expiresIn },
   );
+}
+
+// Deletes every object under users/<backendUserId>/<captureDate>/ (the whole day folder).
+// The prefix always ends with "/" so u18 can never match u187.
+export async function deleteScreenshotDayFolder({ backendUserId, captureDate, client = getS3Client() }) {
+  const bucket = process.env.AWS_S3_BUCKET;
+  if (!bucket) throw new Error('AWS_S3_BUCKET environment variable is not configured');
+  if (!/^u\d{1,18}$/.test(backendUserId || '') || !/^\d{4}-\d{2}-\d{2}$/.test(captureDate || '')) {
+    throw new Error('Invalid parameters for S3 folder deletion');
+  }
+
+  const prefix = `users/${backendUserId}/${captureDate}/`;
+  let deletedCount = 0;
+  const failed = [];
+  let continuationToken;
+
+  do {
+    const page = await client.send(new ListObjectsV2Command({
+      Bucket: bucket,
+      Prefix: prefix,
+      ContinuationToken: continuationToken,
+      MaxKeys: 1000,
+    }));
+    const keys = (page.Contents || []).map((item) => item.Key).filter((key) => key.startsWith(prefix));
+    if (keys.length > 0) {
+      const result = await client.send(new DeleteObjectsCommand({
+        Bucket: bucket,
+        Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+      }));
+      const errors = result.Errors || [];
+      deletedCount += keys.length - errors.length;
+      for (const error of errors) failed.push({ key: error.Key, code: error.Code });
+    }
+    continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (continuationToken);
+
+  return { prefix, deletedCount, failed };
 }
