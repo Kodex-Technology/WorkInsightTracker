@@ -41,10 +41,20 @@ class _MaximumRandom implements Random {
   int nextInt(int max) => max - 1;
 }
 
+List<Map<String, Object?>> _unknownActivity(int seconds) => [
+  {
+    'appName': 'Unknown',
+    'appId': null,
+    'windowTitle': null,
+    'durationSec': seconds,
+  },
+];
+
 void _expectAttendanceSequence(
   List<Map<String, dynamic>> requests, {
   required int start,
   required List<int> allowedOffsets,
+  bool immediateClose = false,
 }) {
   expect(requests, isNotEmpty);
   final id = requests.first['id'];
@@ -68,6 +78,7 @@ void _expectAttendanceSequence(
       'pausedMs': 0,
       'note': '',
       'projectId': null,
+      if (offset > 0 && !immediateClose) 'activity': _unknownActivity(offset),
     });
   }
 }
@@ -85,12 +96,19 @@ class _Features extends FeatureToggleController {
 }
 
 class _Settings extends SettingsRepository {
-  _Settings(super.db, {this.autoPause = false, this.intervalMinutes = 1});
+  _Settings(
+    super.db, {
+    this.autoPause = false,
+    this.intervalMinutes = 1,
+    this.collectTitles = false,
+  });
   final bool autoPause;
   final int intervalMinutes;
+  final bool collectTitles;
   TrackingSettings get settings => TrackingSettings(
     screenshotIntervalMinutes: intervalMinutes,
     autoPauseOnIdle: autoPause,
+    collectWindowTitles: collectTitles,
   );
   @override
   Future<TrackingSettings> load() async => settings;
@@ -165,6 +183,7 @@ class _Engine implements TrackingEngine {
   _Engine(this.now);
   final DateTime Function() now;
   final statuses = StreamController<TrackingStatusEvent>.broadcast();
+  final apps = StreamController<ForegroundAppEvent>.broadcast();
   int captures = 0;
   TrackingStatus status = TrackingStatus.stopped;
   void emit(TrackingStatus next, {int? idleAge}) {
@@ -178,12 +197,23 @@ class _Engine implements TrackingEngine {
     );
   }
 
+  void emitApp(String name, String exe, {String? title}) {
+    apps.add(
+      ForegroundAppEvent(
+        at: now(),
+        appName: name,
+        exeName: exe,
+        windowTitle: title,
+      ),
+    );
+  }
+
   @override
   Stream<TrackingStatusEvent> get statusEvents => statuses.stream;
   @override
   Stream<ActivitySampleEvent> get activitySamples => const Stream.empty();
   @override
-  Stream<ForegroundAppEvent> get foregroundApps => const Stream.empty();
+  Stream<ForegroundAppEvent> get foregroundApps => apps.stream;
   @override
   Future<void> start() async => emit(TrackingStatus.tracking);
   @override
@@ -215,7 +245,11 @@ class _Engine implements TrackingEngine {
     bool collectWindowTitles = false,
   }) async {}
   @override
-  Future<void> dispose() => statuses.close();
+  Future<void> dispose() async {
+    await statuses.close();
+    await apps.close();
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -225,6 +259,7 @@ class _Harness {
     WidgetTester tester, {
     bool autoPause = false,
     int intervalMinutes = 1,
+    bool collectTitles = false,
   }) {
     engine = _Engine(() => now);
     store = _Store(db);
@@ -263,7 +298,12 @@ class _Harness {
         featureTogglesProvider.overrideWith(_Features.new),
         trackingEngineProvider.overrideWithValue(engine),
         settingsRepositoryProvider.overrideWithValue(
-          _Settings(db, autoPause: autoPause, intervalMinutes: intervalMinutes),
+          _Settings(
+            db,
+            autoPause: autoPause,
+            intervalMinutes: intervalMinutes,
+            collectTitles: collectTitles,
+          ),
         ),
         screenshotStoreProvider.overrideWithValue(store),
         trackerApiControllerProvider.overrideWithValue(api),
@@ -340,6 +380,46 @@ void main() {
     ),
   );
 
+  testWidgets('foreground activity excludes pause and resumes unchanged app', (
+    tester,
+  ) async {
+    final harness = _Harness(tester);
+    await harness.start(tester);
+    harness.engine.emitApp('Browser', 'browser.exe', title: 'Private');
+    await harness.flush(tester);
+    await harness.advance(tester, const Duration(seconds: 10));
+    final firstId = harness.attendance.first['id'] as String;
+    await harness.controller.pause();
+    await harness.flush(tester);
+    final closingActivity = harness.finalBody(firstId)['activity'];
+    await harness.advance(tester, const Duration(seconds: 30));
+    await harness.controller.resume();
+    await harness.flush(tester);
+    await harness.advance(tester, const Duration(seconds: 10));
+    await harness.controller.stop();
+    await harness.flush(tester);
+    final first = harness.finalBody(firstId);
+    expect(first['activity'], closingActivity);
+    expect(first['pausedMs'], 30000);
+    expect(first['activity'], [
+      {
+        'appName': 'Browser',
+        'appId': 'browser.exe',
+        'windowTitle': null,
+        'durationSec': 10,
+      },
+    ]);
+    final next = harness.attendance.lastWhere((body) => body['id'] != firstId);
+    expect(next['activity'], [
+      {
+        'appName': 'Browser',
+        'appId': 'browser.exe',
+        'windowTitle': null,
+        'durationSec': 10,
+      },
+    ]);
+  });
+
   testWidgets(
     '401 pauses uploads, keeps tracking alive, retries after five minutes',
     (tester) async {
@@ -363,6 +443,59 @@ void main() {
       expect(harness.signerRequests, greaterThan(rejected));
       expect(harness.metadata, isNotEmpty);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'foreground visits survive segment rotation and URL titles are omitted',
+    (tester) async {
+      final harness = _Harness(tester, collectTitles: true);
+      await harness.start(tester);
+      harness.engine.emitApp('Browser', 'browser.exe', title: 'Work');
+      await harness.flush(tester);
+      await harness.advance(tester, const Duration(seconds: 40));
+      harness.engine.emitApp(
+        'Chat',
+        'chat.exe',
+        title: 'https://example.test/private',
+      );
+      await harness.flush(tester);
+      await harness.advance(tester, const Duration(seconds: 30));
+      harness.engine.emitApp('Editor', 'editor.exe', title: 'Draft');
+      await harness.flush(tester);
+      await harness.advance(tester, const Duration(seconds: 10));
+      harness.engine.emitApp('Browser', 'browser.exe', title: 'Work');
+      await harness.flush(tester);
+      await harness.advance(tester, const Duration(seconds: 10));
+      await harness.controller.stop();
+      await harness.flush(tester);
+      expect(harness.attendance.last['activity'], [
+        {
+          'appName': 'Browser',
+          'appId': 'browser.exe',
+          'windowTitle': 'Work',
+          'durationSec': 50,
+        },
+        {
+          'appName': 'Chat',
+          'appId': 'chat.exe',
+          'windowTitle': null,
+          'durationSec': 30,
+        },
+        {
+          'appName': 'Editor',
+          'appId': 'editor.exe',
+          'windowTitle': 'Draft',
+          'durationSec': 10,
+        },
+      ]);
+      final events = await harness.db.select(harness.db.sessionEvents).get();
+      expect(
+        events
+            .where((event) => event.type == 'window_title')
+            .map((event) => event.payload),
+        isNot(contains('https://example.test/private')),
+      );
     },
   );
 
@@ -688,6 +821,7 @@ void main() {
         harness.attendance,
         start: start,
         allowedOffsets: [0, 1],
+        immediateClose: true,
       );
       expect(harness.attendance.last['to'], start + 1);
       final rows = await harness.db.select(harness.db.attendanceOutbox).get();
@@ -825,6 +959,7 @@ void main() {
             'pausedMs': 0,
             'note': '',
             'projectId': null,
+            'activity': _unknownActivity(1800),
           });
           final next = harness.attendance.firstWhere(
             (body) => body['id'] != id,
@@ -839,6 +974,7 @@ void main() {
             'pausedMs': 0,
             'note': '',
             'projectId': null,
+            'activity': _unknownActivity(660),
           });
           expect((await row(harness, id)).status, 'synced');
 
@@ -973,6 +1109,7 @@ void main() {
             'pausedMs': paused ? 240000 : 0,
             'note': '',
             'projectId': null,
+            'activity': _unknownActivity(1800),
           });
           expect(harness.attendance.map((body) => body['id']).toSet(), {id});
           final saved = await row(harness, id);

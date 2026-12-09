@@ -23,10 +23,25 @@ CORS uses `CORS_ALLOWED_ORIGINS`; missing browser Origin is allowed for desktop/
 Create a dedicated AWS identity with only:
 
 ```text
-s3:PutObject and s3:GetObject on arn:aws:s3:::<bucket>/users/*
+s3:PutObject, s3:GetObject and s3:DeleteObject on arn:aws:s3:::<bucket>/users/*
+s3:ListBucket on arn:aws:s3:::<bucket> (restrict with condition s3:prefix = users/*)
 ```
 
+`s3:DeleteObject` and `s3:ListBucket` are needed only by the admin delete endpoint below.
+
 The AWS key that was previously present in the repository-root `.env` must be rotated because it was compiled through `--dart-define-from-file` and appeared in git history.
+
+## Delete a user's screenshots for one day
+
+Server-to-server only. Requires a valid `x-api-key` (user Bearer tokens are rejected). It deletes the whole S3 folder `users/u<userId>/<date>/` and is safe to repeat (deleting an empty day returns `deletedCount: 0`).
+
+```bash
+curl -X POST https://uploader.workinsight.net/api/admin/screenshots/delete-day \
+  -H "x-api-key: $UPLOADER_API_KEY" -H "content-type: application/json" \
+  -d '{"userId":187,"date":"2026-12-08"}'
+```
+
+`userId` accepts `187` or `u187`; `date` is `YYYY-MM-DD` (the same UTC day used in the S3 folder name). Success: `{"success":true,"userId":"u187","date":"2026-12-08","folder":"users/u187/2026-12-08/","deletedCount":42}`. This endpoint does not touch the PHP database, so screenshot metadata rows there must be removed separately.
 
 ## Deployment
 

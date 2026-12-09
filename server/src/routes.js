@@ -8,10 +8,14 @@ import {
   isAdminRole,
 } from './roles.js';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { requireAuth, requireAdmin, requireUploaderAuth } from './auth_middleware.js';
-import { generateScreenshotDownloadUrl, generateScreenshotPresignedUrl } from './s3.js';
+import { requireAuth, requireAdmin, requireApiKey, requireUploaderAuth } from './auth_middleware.js';
+import {
+  deleteScreenshotDayFolder,
+  generateScreenshotDownloadUrl,
+  generateScreenshotPresignedUrl,
+} from './s3.js';
 
-export function buildRouter({ fetchImpl } = {}) {
+export function buildRouter({ fetchImpl, s3Client } = {}) {
   const router = Router();
 
   router.get('/health', (_req, res) => {
@@ -230,6 +234,71 @@ export function buildRouter({ fetchImpl } = {}) {
       res.json({ events });
     } catch (e) {
       next(e);
+    }
+  });
+
+  // Server-to-server only: deletes a user's whole screenshot folder for one day.
+  // Requires a valid x-api-key. User Bearer tokens are intentionally NOT accepted here.
+  const deleteLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 20,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { error: 'Too many requests' },
+  });
+  router.post('/admin/screenshots/delete-day', deleteLimiter, requireApiKey, async (req, res, next) => {
+    try {
+      const rawUserId = req.body?.userId;
+      const date = req.body?.date;
+      const userIdText = typeof rawUserId === 'number' ? String(rawUserId) : rawUserId;
+      const match = typeof userIdText === 'string' ? /^u?(\d{1,18})$/.exec(userIdText.trim()) : null;
+      if (!match) {
+        return res.status(400).json({ success: false, error: 'Invalid userId' });
+      }
+      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !isValidDate(date)) {
+        return res.status(400).json({ success: false, error: 'Invalid date, expected YYYY-MM-DD' });
+      }
+      const backendUserId = `u${match[1]}`;
+
+      const { prefix, deletedCount, failed } = await deleteScreenshotDayFolder({
+        backendUserId,
+        captureDate: date,
+        client: s3Client,
+      });
+      console.log(`[uploader.admin] screenshots_deleted user=${backendUserId} date=${date} deleted=${deletedCount} failed=${failed.length}`);
+      try {
+        await writeAudit({
+          actorUid: `api-key:${req.apiKeyHash.slice(0, 12)}`,
+          action: 'screenshots.delete_day',
+          target: prefix,
+          result: failed.length ? 'partial' : 'ok',
+          detail: { deletedCount, failed: failed.length },
+        });
+      } catch (_) {
+        // Audit is best effort; the console line above is the fallback record.
+      }
+
+      if (failed.length > 0) {
+        return res.status(502).json({
+          success: false,
+          error: 'Some objects could not be deleted',
+          userId: backendUserId,
+          date,
+          deletedCount,
+          failedCount: failed.length,
+        });
+      }
+      return res.json({
+        success: true,
+        message: deletedCount > 0 ? 'Screenshots deleted successfully' : 'No screenshots found for that user and date',
+        userId: backendUserId,
+        date,
+        folder: prefix,
+        deletedCount,
+      });
+    } catch (error) {
+      console.error('[uploader.admin] delete-day failed', { name: error.name, code: error.Code || error.code });
+      next(error);
     }
   });
 
