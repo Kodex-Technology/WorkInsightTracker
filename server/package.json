@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "bootstrap": "node scripts/bootstrap_admins.mjs",
     "test": "node --test test/*.test.js",
+    "retention:dry-run": "node scripts/retention_run.mjs",
     "test:s3-upload": "node scripts/test_s3_upload.mjs",
     "test:s3-curl-upload": "node scripts/test_s3_curl_upload.mjs"
   },
@@ -22,6 +23,7 @@
     "express": "^4.21.2",
     "express-rate-limit": "^8.7.5",
     "firebase-admin": "^13.0.2",
-    "helmet": "^8.3.0"
+    "helmet": "^8.3.0",
+    "node-cron": "^3.0.3"
   }
 }

@@ -123,29 +123,45 @@ export async function deleteScreenshotDayFolder({ backendUserId, captureDate, cl
   }
 
   const prefix = `users/${backendUserId}/${captureDate}/`;
+  return { prefix, ...await deleteS3Prefix({ prefix, client }) };
+}
+
+export async function deleteS3Prefix({ prefix, client = getS3Client() }) {
+  const bucket = process.env.AWS_S3_BUCKET;
+  if (!bucket) throw new Error('AWS_S3_BUCKET environment variable is not configured');
+  if (typeof prefix !== 'string' || !/^users\/[A-Za-z0-9_-]{1,64}\/\d{4}-\d{2}-\d{2}\/$/.test(prefix)) {
+    throw new Error('Invalid S3 deletion prefix');
+  }
   let deletedCount = 0;
   const failed = [];
   let continuationToken;
 
-  do {
-    const page = await client.send(new ListObjectsV2Command({
-      Bucket: bucket,
-      Prefix: prefix,
-      ContinuationToken: continuationToken,
-      MaxKeys: 1000,
-    }));
-    const keys = (page.Contents || []).map((item) => item.Key).filter((key) => key.startsWith(prefix));
-    if (keys.length > 0) {
-      const result = await client.send(new DeleteObjectsCommand({
+  try {
+    do {
+      const page = await client.send(new ListObjectsV2Command({
         Bucket: bucket,
-        Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+        MaxKeys: 1000,
       }));
-      const errors = result.Errors || [];
-      deletedCount += keys.length - errors.length;
-      for (const error of errors) failed.push({ key: error.Key, code: error.Code });
-    }
-    continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
-  } while (continuationToken);
+      const keys = (page.Contents || []).map((item) => item.Key).filter((key) => typeof key === 'string' && key.startsWith(prefix));
+      for (let offset = 0; offset < keys.length; offset += 1000) {
+        const batch = keys.slice(offset, offset + 1000);
+        const result = await client.send(new DeleteObjectsCommand({
+          Bucket: bucket,
+          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+        }));
+        const errors = result.Errors || [];
+        deletedCount += batch.length - errors.length;
+        for (const error of errors) failed.push({ key: error.Key, code: error.Code });
+      }
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+      if (page.IsTruncated && !continuationToken) throw new Error('Missing S3 continuation token');
+    } while (continuationToken);
+  } catch (error) {
+    error.deletedCount = deletedCount;
+    throw error;
+  }
 
-  return { prefix, deletedCount, failed };
+  return { deletedCount, failed };
 }

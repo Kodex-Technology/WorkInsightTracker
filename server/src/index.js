@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { initFirebase } from './firebase.js';
 import { buildRouter } from './routes.js';
+import { createRetentionJob } from './retention.js';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const envFile = process.env.ENV_FILE || path.join(serverDir, '../.env');
@@ -74,7 +75,8 @@ const signingIpLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many requests' },
 });
-app.use('/api', signingIpLimiter, buildRouter());
+const retentionJob = createRetentionJob();
+app.use('/api', signingIpLimiter, buildRouter({ retentionJob }));
 
 app.use((err, _req, res, _next) => {
   const status = Number.isInteger(err.status) ? err.status : 500;
@@ -87,4 +89,5 @@ app.use((err, _req, res, _next) => {
 
 app.listen(port, '127.0.0.1', () => {
   console.log(`Uploader API listening on 127.0.0.1:${port} (${process.env.APP_ENV || 'development'})`);
+  retentionJob.start();
 });
