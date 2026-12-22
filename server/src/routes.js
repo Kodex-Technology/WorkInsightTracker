@@ -9,13 +9,14 @@ import {
 } from './roles.js';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { requireAuth, requireAdmin, requireApiKey, requireUploaderAuth } from './auth_middleware.js';
+import { createRetentionJob } from './retention.js';
 import {
   deleteScreenshotDayFolder,
   generateScreenshotDownloadUrl,
   generateScreenshotPresignedUrl,
 } from './s3.js';
 
-export function buildRouter({ fetchImpl, s3Client } = {}) {
+export function buildRouter({ fetchImpl, s3Client, retentionJob = createRetentionJob({ client: s3Client }) } = {}) {
   const router = Router();
 
   router.get('/health', (_req, res) => {
@@ -245,6 +246,28 @@ export function buildRouter({ fetchImpl, s3Client } = {}) {
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: 'Too many requests' },
+  });
+  const retentionLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 20,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { error: 'Too many requests' },
+  });
+  router.get('/admin/retention/status', retentionLimiter, requireApiKey, (_req, res) => {
+    res.json(retentionJob.status());
+  });
+  router.post('/admin/retention/run', retentionLimiter, requireApiKey, async (req, res, next) => {
+    try {
+      if (req.body?.dryRun !== undefined && typeof req.body.dryRun !== 'boolean') {
+        return res.status(400).json({ error: 'dryRun must be a boolean' });
+      }
+      const summary = await retentionJob.run({ dryRun: req.body?.dryRun !== false });
+      const status = summary.error === 'already running' ? 409 : summary.error ? 503 : 200;
+      res.status(status).json(summary);
+    } catch (error) {
+      next(error);
+    }
   });
   router.post('/admin/screenshots/delete-day', deleteLimiter, requireApiKey, async (req, res, next) => {
     try {
