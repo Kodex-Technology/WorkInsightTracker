@@ -15,7 +15,7 @@ build:
 	cd "$(CURDIR)" && npm ci && npm test
 	@mkdir -p "$(CURDIR)/dist"
 	@timestamp=$$(date -u +%Y%m%d%H%M%S); archive="$(CURDIR)/dist/uploader-$${timestamp}.tar.gz"; \
-	tar -czf "$$archive" --exclude='.env' --exclude='node_modules' --exclude='test' --exclude='scripts' --exclude='.git' --exclude='*.md' src package.json package-lock.json ecosystem.config.cjs; \
+	tar -czf "$$archive" --exclude='.env' --exclude='node_modules' --exclude='test' --exclude='.git' --exclude='*.md' src scripts/retention_run.mjs package.json package-lock.json ecosystem.config.cjs; \
 	echo "$$timestamp" > "$(CURDIR)/dist/.last_timestamp"; echo "Built $$archive"
 
 deploy: build
