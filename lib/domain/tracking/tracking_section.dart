@@ -1,5 +1,14 @@
 import 'package:uuid/uuid.dart';
 
+DateTime nextAttendanceMidnight(DateTime at) {
+  final local = at.toUtc().add(const Duration(hours: 5));
+  return DateTime.utc(
+    local.year,
+    local.month,
+    local.day + 1,
+  ).subtract(const Duration(hours: 5));
+}
+
 class TrackingSection {
   TrackingSection({
     required this.startedAt,
@@ -61,7 +70,12 @@ class SectionGap {
   /// An idle gap turns into a paused gap (auto-pause or manual pause).
   void markPaused(DateTime at) => _pausedAt ??= at;
 
-  DateTime endAt(DateTime at) => at.isBefore(startedAt) ? startedAt : at;
+  DateTime endAt(DateTime at) {
+    // Attendance dates use Pakistan time, independent of the device timezone.
+    final midnight = nextAttendanceMidnight(startedAt);
+    if (at.isBefore(startedAt)) return startedAt;
+    return at.isAfter(midnight) ? midnight : at;
+  }
 
   /// Wall-clock split of the gap ending at [at], plus the in-section deltas.
   ({int idleMs, int pausedMs}) totals(DateTime at) {

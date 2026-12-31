@@ -36,6 +36,7 @@ class SessionClock {
   /// Tick while a session is open so the UI timer advances.
   void tick(DateTime now) {
     if (_segmentStarted == null) return;
+    if (now.isBefore(_segmentStarted!)) return;
     if (_status == TrackingStatus.stopped ||
         _status == TrackingStatus.initializing ||
         _status == TrackingStatus.error) {
@@ -46,10 +47,10 @@ class SessionClock {
   }
 
   Map<String, int> snapshotMs() => {
-        'activeMs': active.inMilliseconds,
-        'idleMs': idle.inMilliseconds,
-        'pausedMs': paused.inMilliseconds,
-      };
+    'activeMs': active.inMilliseconds,
+    'idleMs': idle.inMilliseconds,
+    'pausedMs': paused.inMilliseconds,
+  };
 
   void _flush(DateTime now) {
     final started = _segmentStarted;
