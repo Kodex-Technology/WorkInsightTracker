@@ -65,6 +65,14 @@ void main() {
     );
     DateTime min(int minutes) => start.add(Duration(minutes: minutes));
 
+    test('overnight gaps stop at Pakistan midnight', () {
+      final beforeMidnight = DateTime.utc(2026, 12, 30, 18, 50);
+      final current = gap(GapType.paused, beforeMidnight);
+      final returned = DateTime.utc(2026, 12, 31, 5, 26);
+      expect(current.endAt(returned), DateTime.utc(2026, 12, 30, 19));
+      expect(current.totals(returned), (idleMs: 1000, pausedMs: 602000));
+    });
+
     test('idle gap counts from the backdated last input to the return', () {
       final current = gap(GapType.idle, min(30));
       expect(current.totals(min(40)), (idleMs: 601000, pausedMs: 2000));

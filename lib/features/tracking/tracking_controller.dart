@@ -1945,7 +1945,18 @@ class TrackingController extends Notifier<TrackingUiState> {
     _uiTicker?.cancel();
     _persistTick = 0;
     _uiTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      _heartbeatGap(_now());
+      final now = _now();
+      final section = _section;
+      if (section != null && _clock.status == TrackingStatus.tracking) {
+        final midnight = nextAttendanceMidnight(section.startedAt);
+        if (!now.isBefore(midnight)) {
+          unawaited(
+            _closeSection('day-rollover', midnight) ?? Future<void>.value(),
+          );
+          _openSection('day-rollover', midnight);
+        }
+      }
+      _heartbeatGap(now);
       final before = _clock.snapshotMs();
       _clock.tick(_now());
       final after = _clock.snapshotMs();
