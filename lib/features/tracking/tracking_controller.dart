@@ -1638,6 +1638,7 @@ class TrackingController extends Notifier<TrackingUiState> {
               row.takenDay ?? ScreenshotStore.dayKey(row.takenAt.toLocal()),
           pngBytes: bytes,
           displayIndex: row.displayIndex,
+          productivity: _screenshotProductivity(row),
           onObjectUploaded: (key) async {
             objectKey = key;
             await store.updateUploadStatus(
@@ -1692,6 +1693,7 @@ class TrackingController extends Notifier<TrackingUiState> {
           s3Url: s3Url,
           byteSize: row.byteSize,
           displayIndex: row.displayIndex,
+          productivity: _screenshotProductivity(row),
         );
       }
       await store.updateUploadStatus(
@@ -1772,6 +1774,25 @@ class TrackingController extends Notifier<TrackingUiState> {
       );
     } finally {
       _activeUploadIds.remove(row.id);
+    }
+  }
+
+  Map<String, Object?>? _screenshotProductivity(Screenshot row) {
+    try {
+      final decoded = jsonDecode(row.metadataJson ?? '');
+      if (decoded is! Map) return null;
+      final metadata = Map<String, Object?>.from(decoded);
+      if (metadata['productivityPercent'] == null) return null;
+      return {
+        for (final key in const [
+          'productivityPercent', 'activeSamples', 'totalSamples',
+          'inputPulses', 'appSwitches', 'idleEnters', 'windowStartMs',
+          'windowEndMs', 'events', 'apps',
+        ])
+          if (metadata.containsKey(key)) key: metadata[key],
+      };
+    } catch (_) {
+      return null;
     }
   }
 

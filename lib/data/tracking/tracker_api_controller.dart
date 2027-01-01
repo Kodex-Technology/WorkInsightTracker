@@ -88,6 +88,7 @@ class TrackerApiController {
     required String s3Url,
     required int byteSize,
     required int displayIndex,
+    Map<String, Object?>? productivity,
   }) async {
     if (user.token?.isNotEmpty != true) {
       throw StateError(
@@ -123,6 +124,7 @@ class TrackerApiController {
           'taken_day': takenDay,
           'display_index': displayIndex,
           'byte_size': byteSize,
+          if (productivity != null) 'productivity': productivity,
         }),
       );
     } catch (error) {
@@ -238,6 +240,7 @@ class TrackerApiController {
     required Uint8List pngBytes,
     Future<void> Function(String objectKey)? onObjectUploaded,
     int displayIndex = 0,
+    Map<String, Object?>? productivity,
   }) async {
     if (user.token?.isNotEmpty != true) {
       if (!_loggedMissingScreenshotToken) {
@@ -389,6 +392,7 @@ class TrackerApiController {
         s3Url: viewingUrl,
         byteSize: pngBytes.length,
         displayIndex: displayIndex,
+        productivity: productivity,
       );
 
       developer.log(
